@@ -3,6 +3,8 @@
 
     vm_probe.py DIR [--list-only] [--keep-running] [--no-remove]
     vm_probe.py DIR --selftest squigl-cli.exe      the CLI's --usb-selftest instead
+    vm_probe.py DIR --installer setup.exe          the installer: in, self-test, out
+                                                   (DIR holds installer_check.ps1)
 
 DIR holds `s9-aoa-host.exe` (the host built for Windows, see the README) and
 `probe.ps1`. The script starts the VM if it is off, copies both in through the QEMU
@@ -167,11 +169,19 @@ def main():
         metavar="EXE",
         help="run this squigl-cli.exe's --usb-selftest (with the driver in) instead of the probe",
     )
+    parser.add_argument(
+        "--installer",
+        type=pathlib.Path,
+        metavar="SETUP",
+        help="install this, run the installed squigl-cli's self-test, uninstall",
+    )
     options = parser.parse_args()
 
     exe, script = options.dir / "s9-aoa-host.exe", options.dir / "probe.ps1"
     if options.selftest:
         exe = options.selftest
+    if options.installer:
+        exe, script = options.installer, options.dir / "installer_check.ps1"
     for needed in (exe, script):
         if not needed.exists():
             sys.exit(f"{needed} is missing")
@@ -187,12 +197,15 @@ def main():
     print("the guest agent answers", flush=True)
 
     powershell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-    probe = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", f"{GUEST_DIR}\\probe.ps1"]
+    probe = [
+        "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-File", f"{GUEST_DIR}\\{script.name}",
+    ]  # fmt: skip
     handover = None
     try:
         guest.run("C:\\Windows\\System32\\cmd.exe", ["/c", "mkdir", GUEST_DIR])
         guest.put(exe, f"{GUEST_DIR}\\{exe.name}")
-        guest.put(script, f"{GUEST_DIR}\\probe.ps1")
+        guest.put(script, f"{GUEST_DIR}\\{script.name}")
         print("files copied in", flush=True)
 
         if not options.list_only:
@@ -203,19 +216,22 @@ def main():
             handover.start()
             time.sleep(15)  # Windows meets the phone
 
-        if options.selftest:
+        if options.installer:
+            mode = ["-Setup", f"{GUEST_DIR}\\{exe.name}"]
+        elif options.selftest:
             mode = ["-SelfTest", f"{GUEST_DIR}\\{exe.name}"]
         else:
             mode = ["-ListOnly"] if options.list_only else []
         code, out, err = guest.run(powershell, probe + mode)
         print(f"probe exit code {code}\n{out}{err}", flush=True)
-        log = guest.get(f"{GUEST_DIR}\\s9-probe.log")
-        name = "selftest-windows.log" if options.selftest else "s9-probe.log"
+        made = "installer-check.log" if options.installer else "s9-probe.log"
+        log = guest.get(f"{GUEST_DIR}\\{made}")
+        name = "selftest-windows.log" if options.selftest else made
         target = options.dir / ("s9-rehearsal.log" if options.list_only else name)
         target.write_bytes(log)
         print(f"log: {target}", flush=True)
 
-        if not options.list_only and not options.no_remove:
+        if not options.list_only and not options.no_remove and not options.installer:
             code, out, err = guest.run(powershell, probe + ["-Remove"])
             print(f"removal exit code {code}\n{out}{err}", flush=True)
             (options.dir / "s9-remove.log").write_bytes(guest.get(f"{GUEST_DIR}\\s9-probe.log"))
