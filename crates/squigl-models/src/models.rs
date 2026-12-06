@@ -193,8 +193,8 @@ pub const KOKORO: ModelSpec = ModelSpec {
     ],
 };
 
-/// Everything `--fetch-model` fetches: the egui window's models (it does not read
-/// aloud, so not Kokoro).
+/// Everything the `fetch_models` example (and egui's `--fetch-model`) fetches: the
+/// reading models, not Kokoro.
 pub const ALL: &[&ModelSpec] = &[&GLM_OCR, &DOC_LAYOUT];
 
 /// The directories a model named `name` is searched for in, in order.
@@ -264,7 +264,7 @@ impl ModelSpec {
     }
 
     /// Downloads the model into `dir` (files already present at the right size are
-    /// kept), verifying every file's SHA-256. `squigl --fetch-model DIR` for
+    /// kept), verifying every file's SHA-256. The `fetch_models` example is this for
     /// scripts and release packaging.
     pub fn download_into(
         &self,

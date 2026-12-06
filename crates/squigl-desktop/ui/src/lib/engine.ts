@@ -77,9 +77,45 @@ export interface EnhanceConfig {
   gamma: number;
 }
 
+/** Which device a built-in model runs on (squigl_engine::transcribe::LocalDevice). */
+export type LocalDevice = "auto" | "webgpu" | "cpu";
+
+/** One way to read a picture (squigl_engine::transcribe::BackendConfig). */
+export type BackendConfig =
+  | {
+      kind: "open-ai";
+      name: string;
+      /** Everything before `/chat/completions`. */
+      base_url: string;
+      model: string;
+      api_key: string | null;
+      samples: number;
+      temperature: number;
+      max_tokens: number;
+    }
+  | { kind: "hint-api"; name: string; base_url: string; member: string; samples: number }
+  | { kind: "local"; name: string; device: LocalDevice; max_tokens: number; max_image_tokens: number };
+
+export interface LayoutConfig {
+  enabled: boolean;
+  device: LocalDevice;
+  /** The lowest score a found block may have, 0 to 1. */
+  threshold: number;
+}
+
+/** What a model is asked, by what it is shown. */
+export interface PromptsConfig {
+  crop: string;
+  formula: string;
+  page: string;
+}
+
 /** The settings file; the page edits only these sections and sends the rest back as it came. */
 export interface Config {
   enhance: EnhanceConfig;
+  backends: BackendConfig[];
+  layout: LayoutConfig;
+  prompts: PromptsConfig;
   display: DisplayConfig;
   magnifier: MagnifierConfig;
   desktop: DesktopConfig;
@@ -291,4 +327,9 @@ export function lut(): Promise<LutReply> {
 /** Shows an image the page holds as bytes (pasted, or picked with a file input). */
 export function openImage(bytes: Uint8Array): Promise<Reply> {
   return invoke("open_image", bytes);
+}
+
+/** The prompts every model comparison was made with: what "reset" goes back to. */
+export async function defaultPrompts(): Promise<PromptsConfig> {
+  return invoke("default_prompts");
 }

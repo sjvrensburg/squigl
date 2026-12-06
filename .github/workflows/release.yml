@@ -5,8 +5,8 @@ name: Release
 #   squigl-vX.Y.Z-x86_64.AppImage        the GUI as one file (contrib/appimage/build.sh)
 #   squigl-models-vX.Y.Z.tar.gz          the built-in models (~780 MB), extract to models/
 # Extracting both into one directory gives squigl the models beside the binary, with no
-# download at first run. The model archive is built by the binary's own --fetch-model, so it
-# is verified against the same checksums the app enforces.
+# download at first run. The model archive is built by squigl-models' fetch_models example, so
+# it is verified against the same checksums the app enforces.
 
 on:
   push:
@@ -87,7 +87,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           mkdir -p dist/model/models
-          target/release/squigl --fetch-model dist/model/models
+          cargo run --release --locked -p squigl-models --example fetch_models -- dist/model/models
           ls dist/model/models
           tar -C dist/model -czf "dist/squigl-models-${GITHUB_REF_NAME}.tar.gz" models
           echo "archive=dist/squigl-models-${GITHUB_REF_NAME}.tar.gz" >> "$GITHUB_OUTPUT"

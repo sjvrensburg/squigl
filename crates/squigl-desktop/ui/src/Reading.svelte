@@ -203,7 +203,7 @@
   </div>
 
   {#if !reading || reading.backends.length === 0}
-    <p>No way to read is set up. Add a model or a server in the settings file.</p>
+    <p>No way to read is set up. Add a model or a server in Settings, under Reading models.</p>
   {:else}
     <div class="controls">
       <label>

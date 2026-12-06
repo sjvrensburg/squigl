@@ -254,7 +254,6 @@ fn save_dir() -> String {
         .into_owned()
 }
 
-/// A reading as text and maths runs, the maths as MathML (`squigl_engine::math`).
 /// The longest side a crop is sent at: beyond it the picture is taken at every
 /// second (third…) pixel.
 const CROP_MAX_EDGE: usize = 1920;
@@ -275,6 +274,13 @@ fn selection_image(host: State<'_, Host>) -> tauri::ipc::Response {
     tauri::ipc::Response::new(bytes)
 }
 
+/// The prompts squigl ships with, for the settings' "reset to default".
+#[tauri::command]
+fn default_prompts() -> squigl_engine::config::PromptsConfig {
+    Default::default()
+}
+
+/// A reading as text and maths runs, the maths as MathML (`squigl_engine::math`).
 #[tauri::command]
 fn math_parts(text: String) -> Vec<squigl_engine::math::Part> {
     squigl_engine::math::parts(&text)
@@ -622,6 +628,7 @@ fn main() -> anyhow::Result<()> {
             save_dir,
             math_parts,
             selection_image,
+            default_prompts,
             dev_options,
             dev_save_snapshot,
             dev_reference,

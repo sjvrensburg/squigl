@@ -78,7 +78,7 @@ then open `https://127.0.0.1:8443/` and accept the self-signed certificate warni
 `.github/workflows/release.yml` runs on a `v*` tag: builds both binaries on
 ubuntu-24.04 (the prebuilt ONNX Runtime needs glibc 2.38), packages them with the
 dereferenced `libwebgpu_dawn.so`, docs and `contrib/`, builds the models archive with
-`squigl --fetch-model` (so it carries the in-binary checksums), and publishes a
+squigl-models' `fetch_models` example (so it carries the in-binary checksums), and publishes a
 GitHub release with `SHA256SUMS.txt`, plus the AppImage from
 `contrib/appimage/build.sh` (appimagetool 1.9.1, sha256-pinned; AppDir = the two
 binaries + `libwebgpu_dawn.so` in `usr/bin`, the `.desktop` and SVG icon from
