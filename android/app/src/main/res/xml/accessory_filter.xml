@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What squigl says it is when it puts the phone into accessory mode
+     (squigl-core's accessory/usb.rs, IDENTITY): Android starts the activity for
+     an accessory that matches. -->
+<resources>
+    <usb-accessory manufacturer="squigl" model="squigl" version="1" />
+</resources>

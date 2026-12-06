@@ -148,8 +148,8 @@ fn play(
             torch: Some(torch),
         })
     };
-    if !options.silent {
-        say(&Message::Hello(Hello {
+    let hello = || {
+        Message::Hello(Hello {
             protocol: PROTOCOL,
             app: "fake".into(),
             device: "fake phone".into(),
@@ -161,8 +161,8 @@ fn play(
                 zoom: Some(ZOOM_RANGE),
                 torch: true,
             }],
-        }));
-    }
+        })
+    };
     let mut incoming = Reassembler::default();
     let mut stream: Option<Stream> = None;
     let frame_time = Duration::from_secs(1) / options.fps.max(1);
@@ -206,6 +206,11 @@ fn play(
                 Message::Stop => {
                     stream = None;
                     true
+                }
+                Message::Reset(_) if options.silent => true,
+                Message::Reset(token) => {
+                    stream = None;
+                    say(&Message::Reset(token)) && say(&hello())
                 }
                 Message::KeyFrame => {
                     if let Some(s) = &mut stream {

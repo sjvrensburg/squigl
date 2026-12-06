@@ -4,12 +4,13 @@
 //! [`LinkReader`]/[`LinkWriter`] pair -- the USB endpoints, or, for tests, the
 //! in-memory ones `testing::FakePhone` answers (the `testing` feature).
 //!
-//! A session goes: wait for the app's [`wire::Hello`] ([`AccessorySession::open`]),
-//! which lists the cameras; [`start`](AccessorySession::start) one; then
+//! A session goes: tell the app to start over and take its [`wire::Hello`]
+//! ([`AccessorySession::open`]), which lists the cameras; [`start`](AccessorySession::start) one; then
 //! [`run`](AccessorySession::run), which blocks decoding as
 //! [`crate::CameraSession::run`] does. Zoom and torch are absolute and reported
 //! back, through an [`AccessoryControl`] usable from any thread meanwhile.
 
+pub mod usb;
 pub mod wire;
 
 #[cfg(any(test, feature = "testing"))]
@@ -32,6 +33,29 @@ use wire::{CameraState, Hello, Message, Reassembler, Start};
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the app has to answer a [`Start`]: opening a camera and an encoder.
 pub const START_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long an app that should be running already has to answer.
+const REVIVE_TIMEOUT: Duration = Duration::from_millis(2500);
+
+/// How often the app is asked to start over until it answers.
+const RESET_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Sixteen bytes no earlier session chose: nothing secret, only unlikely to be in
+/// the stream already.
+fn token() -> [u8; 16] {
+    use std::hash::{BuildHasher, Hasher};
+    let mut token = [0u8; 16];
+    for half in token.chunks_mut(8) {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos()),
+        );
+        half.copy_from_slice(&hasher.finish().to_le_bytes());
+    }
+    token
+}
 
 /// How long one [`LinkReader::read`] waits, so `stop` is noticed promptly.
 const POLL: Duration = Duration::from_millis(100);
@@ -98,12 +122,54 @@ pub struct AccessorySession {
 }
 
 impl AccessorySession {
-    /// Waits for the app's hello on a link that has just come up. `Ok(None)` when
-    /// `stop` was set first.
+    /// The phone on USB, ready to [`start`](Self::start): finds it, puts it into
+    /// accessory mode ([`usb::connect`]) and [`open`](Self::open)s the link.
+    /// `Ok(None)` when `stop` was set first.
+    ///
+    /// A phone that was an accessory already (squigl was restarted, the cable
+    /// stayed in) should answer at once. When it does not, the app is gone, and
+    /// the phone is reset so that Android starts it afresh;
+    /// [`Error::AppNotAnswering`] where that cannot be done.
+    pub fn connect_usb(backend: Backend, stop: &AtomicBool) -> Result<Option<Self>> {
+        let Some(link) = usb::connect(stop)? else {
+            return Ok(None);
+        };
+        if link.fresh {
+            return Self::open(link.reader, link.writer, backend, stop);
+        }
+        match Self::open_within(link.reader, link.writer, backend, REVIVE_TIMEOUT, stop) {
+            Err(Error::AccessoryTimeout(_)) => {
+                log::info!("the phone is an accessory but its app does not answer: resetting it");
+                if !usb::reset_accessory()? {
+                    return Err(Error::AppNotAnswering);
+                }
+                let Some(link) = usb::connect(stop)? else {
+                    return Ok(None);
+                };
+                Self::open(link.reader, link.writer, backend, stop)
+            }
+            other => other,
+        }
+    }
+
+    /// Has the app start over and takes its hello: on a link that has just come
+    /// up, or one an earlier session left. `Ok(None)` when `stop` was set first;
+    /// [`Error::AccessoryTimeout`] after [`HELLO_TIMEOUT`].
     pub fn open(
         reader: Box<dyn LinkReader>,
         writer: Box<dyn LinkWriter>,
         backend: Backend,
+        stop: &AtomicBool,
+    ) -> Result<Option<Self>> {
+        Self::open_within(reader, writer, backend, HELLO_TIMEOUT, stop)
+    }
+
+    /// [`open`](Self::open) with another patience.
+    pub fn open_within(
+        reader: Box<dyn LinkReader>,
+        writer: Box<dyn LinkWriter>,
+        backend: Backend,
+        timeout: Duration,
         stop: &AtomicBool,
     ) -> Result<Option<Self>> {
         let mut session = Self {
@@ -123,7 +189,39 @@ impl AccessorySession {
             recorder: None,
             frames_decoded: 0,
         };
-        let hello = session.wait(HELLO_TIMEOUT, stop, |m| match m {
+        // The app may not be reading yet (Android is still starting it, or asking
+        // the person whether it may), or may be where the last session left it:
+        // ask it to start over until it answers, and read from after the answer.
+        let token = token();
+        let began = Instant::now();
+        let mut stream = Vec::new();
+        let mut asked: Option<Instant> = None;
+        let rest = loop {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            if began.elapsed() > timeout {
+                return Err(Error::AccessoryTimeout(timeout));
+            }
+            if asked.is_none_or(|at| at.elapsed() > RESET_INTERVAL) {
+                match send(&session.writer, &Message::Reset(token)) {
+                    Ok(()) | Err(Error::AccessoryTimeout(_)) => {}
+                    Err(e) => return Err(e),
+                }
+                asked = Some(Instant::now());
+            }
+            if let Some(bytes) = session.reader.read(POLL)? {
+                stream.extend_from_slice(&bytes);
+                if let Some(rest) = wire::after_reset(&stream, &token) {
+                    break rest.to_vec();
+                }
+                // Only the end can still become the answer.
+                let keep = stream.len().min(32);
+                stream.drain(..stream.len() - keep);
+            }
+        };
+        session.incoming.feed(&rest);
+        let hello = session.wait(timeout.saturating_sub(began.elapsed()), stop, |m| match m {
             Message::Hello(h) => Ok(Some(h)),
             _ => Ok(None),
         })?;
@@ -323,7 +421,10 @@ impl AccessorySession {
 impl Drop for AccessorySession {
     fn drop(&mut self) {
         // So the phone lets go of the camera now, not when it notices the silence.
-        let _ = send(&self.writer, &Message::Stop);
+        // (An app that never answered is not there to be told.)
+        if self.hello.protocol != 0 {
+            let _ = send(&self.writer, &Message::Stop);
+        }
     }
 }
 

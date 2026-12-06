@@ -10,6 +10,7 @@
 //! | 0x03 | phone | [`Started`]: the size the encoder runs at |
 //! | 0x04 | host  | stop the stream (empty) |
 //! | 0x05 | host  | a key frame, please (empty) |
+//! | 0x06 | both  | start over: 16 bytes of the host's choosing, which the phone sends back |
 //! | 0x10 | phone | video: `pts: u64` (µs), `flags: u8` (1 parameter sets, 2 key frame), Annex-B |
 //! | 0x20 | host  | zoom to this ratio: `f32` |
 //! | 0x21 | host  | torch: `u8`, 0 or 1 |
@@ -18,6 +19,12 @@
 //! | 0x31 | phone | pong |
 //! | 0x40 | phone | audio (reserved; not sent yet) |
 //! | 0x7f | phone | [`Failure`]: a request refused, and why |
+//!
+//! A session begins with 0x06, since the link may be older than the session: a
+//! squigl that starts while the phone is still an accessory finds the app where the
+//! last one left it, perhaps in the middle of a message. The app stops its camera
+//! and answers with the same 16 bytes and then its hello; the host throws away
+//! everything up to those bytes ([`after_reset`]).
 //!
 //! A kind a side does not know is skipped by its length, so either side can be the
 //! newer one. The Kotlin half is `android/` (`Wire.kt`); keep the two in step.
@@ -39,6 +46,7 @@ const START: u8 = 0x02;
 const STARTED: u8 = 0x03;
 const STOP: u8 = 0x04;
 const KEY_FRAME: u8 = 0x05;
+const RESET: u8 = 0x06;
 const VIDEO: u8 = 0x10;
 const SET_ZOOM: u8 = 0x20;
 const SET_TORCH: u8 = 0x21;
@@ -114,8 +122,9 @@ pub struct CameraState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
-    /// `camera-in-use`, `no-such-camera`, `no-such-size`, `permission`, `encoder`
-    /// or, for anything else, `error`.
+    /// `camera-in-use`, `no-such-camera`, `no-such-size`, `permission`, `encoder`,
+    /// `stopped` (the person stopped it on the phone) or, for anything else,
+    /// `error`.
     pub code: String,
     /// In words, for the log.
     pub message: String,
@@ -128,6 +137,8 @@ pub enum Message {
     Started(Started),
     Stop,
     KeyFrame,
+    /// Start over; see the module's account.
+    Reset([u8; 16]),
     Video(FramePacket),
     SetZoom(f32),
     SetTorch(bool),
@@ -151,6 +162,7 @@ impl Message {
             Message::Started(m) => (STARTED, json(m)),
             Message::Stop => (STOP, Vec::new()),
             Message::KeyFrame => (KEY_FRAME, Vec::new()),
+            Message::Reset(token) => (RESET, token.to_vec()),
             Message::Video(p) => {
                 let mut payload = Vec::with_capacity(9 + p.data.len());
                 payload.extend_from_slice(&p.pts_us.to_le_bytes());
@@ -192,6 +204,7 @@ impl Message {
             STARTED => Message::Started(json("started", payload)?),
             STOP => Message::Stop,
             KEY_FRAME => Message::KeyFrame,
+            RESET => Message::Reset(fixed("reset", payload)?),
             VIDEO => {
                 if payload.len() < 9 {
                     return Err(Error::AccessoryProtocol(format!(
@@ -215,6 +228,17 @@ impl Message {
             other => Message::Unknown(other),
         })
     }
+}
+
+/// What follows the phone's answer to a [`Message::Reset`] with `token` in
+/// `stream`, everything received since the reset was sent: `None` until the answer
+/// is all there.
+pub fn after_reset<'a>(stream: &'a [u8], token: &[u8; 16]) -> Option<&'a [u8]> {
+    let answer = Message::Reset(*token).encode();
+    stream
+        .windows(answer.len())
+        .position(|window| window == answer)
+        .map(|at| &stream[at + answer.len()..])
 }
 
 /// Cuts the byte stream back into messages: [`feed`](Self::feed) what arrives, in
@@ -296,6 +320,7 @@ mod tests {
             }),
             Message::Stop,
             Message::KeyFrame,
+            Message::Reset(*b"0123456789abcdef"),
             Message::Video(FramePacket {
                 is_config: false,
                 is_key_frame: true,
@@ -412,5 +437,60 @@ mod tests {
         let mut r = Reassembler::default();
         r.feed(&[0x10, 2, 0, 0, 0, 1, 2]);
         assert!(matches!(r.next(), Err(Error::AccessoryProtocol(_))));
+    }
+
+    #[test]
+    fn a_reset_is_found_after_whatever_came_before() {
+        let token = *b"fedcba9876543210";
+        // The tail of a video message the last session left, then the answer.
+        let mut stream = vec![0x10, 0xff, 0xff, 0x01, 0x06, 9, 9, 9];
+        assert_eq!(after_reset(&stream, &token), None);
+        stream.extend(Message::Reset(token).encode());
+        assert_eq!(after_reset(&stream, &token), Some(&[][..]));
+        stream.extend(Message::Ping(1).encode());
+        let rest = after_reset(&stream, &token).unwrap();
+        let mut incoming = Reassembler::default();
+        incoming.feed(rest);
+        assert_eq!(incoming.next().unwrap(), Some(Message::Ping(1)));
+        // Another session's token is not this one's.
+        assert_eq!(after_reset(&stream, b"0000000000000000"), None);
+    }
+
+    /// `testdata/accessory/messages.txt` is every message as it goes on the link,
+    /// one a line as hex. The app's tests (`android/`, `WireTest.kt`) read the same
+    /// file, which is what keeps the two halves in step. `SQUIGL_BLESS=1` rewrites it.
+    #[test]
+    fn the_messages_are_the_ones_the_app_is_tested_against() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/testdata/accessory/messages.txt"
+        );
+        let written: String = every_message()
+            .iter()
+            .map(|m| {
+                let hex: String = m.encode().iter().map(|b| format!("{b:02x}")).collect();
+                format!("{hex}\n")
+            })
+            .collect();
+        if std::env::var_os("SQUIGL_BLESS").is_some() {
+            std::fs::write(path, &written).unwrap();
+        }
+        let recorded = std::fs::read_to_string(path).unwrap();
+        assert_eq!(
+            recorded, written,
+            "the wire format changed: see the test's comment"
+        );
+        // And read back, they are the same messages.
+        let mut r = Reassembler::default();
+        for line in recorded.lines() {
+            let bytes: Vec<u8> = (0..line.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
+                .collect();
+            r.feed(&bytes);
+        }
+        for message in every_message() {
+            assert_eq!(r.next().unwrap(), Some(message));
+        }
     }
 }
