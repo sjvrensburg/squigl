@@ -9,9 +9,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # build.rs downloads and SHA256-verifies scrcpy-server on a clean build; cache it
-  # across runs so CI doesn't hit GitHub releases every time.
-  SQUIGL_SERVER_JAR: ${{ github.workspace }}/.cache/scrcpy-server.jar
 
 jobs:
   test:
@@ -43,21 +40,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.features }}
-
-      - name: Cache scrcpy-server jar
-        id: jar
-        uses: actions/cache@v4
-        with:
-          path: .cache/scrcpy-server.jar
-          key: scrcpy-server-${{ hashFiles('crates/squigl-core/build.rs') }}
-
-      - name: Fetch scrcpy-server jar
-        if: steps.jar.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p .cache
-          version=$(sed -n 's/^const SCRCPY_VERSION: &str = "\(.*\)";/\1/p' crates/squigl-core/build.rs)
-          curl -fsSL -o .cache/scrcpy-server.jar \
-            "https://github.com/Genymobile/scrcpy/releases/download/v${version}/scrcpy-server-v${version}"
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -119,21 +101,6 @@ jobs:
         with:
           key: ${{ matrix.os }}
 
-      - name: Cache scrcpy-server jar
-        id: jar
-        uses: actions/cache@v4
-        with:
-          path: .cache/scrcpy-server.jar
-          key: scrcpy-server-${{ hashFiles('crates/squigl-core/build.rs') }}
-
-      - name: Fetch scrcpy-server jar
-        if: steps.jar.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p .cache
-          version=$(sed -n 's/^const SCRCPY_VERSION: &str = "\(.*\)";/\1/p' crates/squigl-core/build.rs)
-          curl -fsSL -o .cache/scrcpy-server.jar \
-            "https://github.com/Genymobile/scrcpy/releases/download/v${version}/scrcpy-server-v${version}"
-
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
@@ -193,21 +160,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: desktop-${{ matrix.os }}
-
-      - name: Cache scrcpy-server jar
-        id: jar
-        uses: actions/cache@v4
-        with:
-          path: .cache/scrcpy-server.jar
-          key: scrcpy-server-${{ hashFiles('crates/squigl-core/build.rs') }}
-
-      - name: Fetch scrcpy-server jar
-        if: steps.jar.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p .cache
-          version=$(sed -n 's/^const SCRCPY_VERSION: &str = "\(.*\)";/\1/p' crates/squigl-core/build.rs)
-          curl -fsSL -o .cache/scrcpy-server.jar \
-            "https://github.com/Genymobile/scrcpy/releases/download/v${version}/scrcpy-server-v${version}"
 
       - name: Web UI
         working-directory: crates/squigl-desktop/ui
@@ -350,21 +302,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: models-${{ matrix.os }}
-
-      - name: Cache scrcpy-server jar
-        id: jar
-        uses: actions/cache@v4
-        with:
-          path: .cache/scrcpy-server.jar
-          key: scrcpy-server-${{ hashFiles('crates/squigl-core/build.rs') }}
-
-      - name: Fetch scrcpy-server jar
-        if: steps.jar.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p .cache
-          version=$(sed -n 's/^const SCRCPY_VERSION: &str = "\(.*\)";/\1/p' crates/squigl-core/build.rs)
-          curl -fsSL -o .cache/scrcpy-server.jar \
-            "https://github.com/Genymobile/scrcpy/releases/download/v${version}/scrcpy-server-v${version}"
 
       # Keyed on the manifests: a pinned revision changes only with them.
       - name: Cache models

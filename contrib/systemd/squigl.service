@@ -1,6 +1,7 @@
 # systemd *user* unit: keep the phone camera exposed on /dev/video10 whenever the
-# phone is reachable. squigl-cli itself waits for the device and reconnects with
-# backoff, so the unit simply stays running; nothing needs udev.
+# phone is plugged in. squigl-cli itself waits for the phone and reconnects with
+# backoff, so the unit simply stays running (the udev rule, contrib/70-squigl.rules,
+# is what lets it open the phone).
 #
 #   install -Dm644 contrib/systemd/squigl.service ~/.config/systemd/user/squigl.service
 #   systemctl --user daemon-reload
@@ -9,7 +10,7 @@
 #
 # Requires /dev/video10 to exist without escalation (see contrib/modprobe.d) and
 # `squigl-cli` on PATH (`cargo install --path crates/squigl-cli` puts it in ~/.cargo/bin).
-# Adjust ExecStart for --facing/--resolution/--bitrate/--connect as needed.
+# Adjust ExecStart for --facing/--camera/--resolution/--bitrate as needed.
 [Unit]
 Description=Android phone camera as V4L2 webcam (Squigl)
 
@@ -18,7 +19,6 @@ Type=simple
 ExecStart=%h/.cargo/bin/squigl-cli --device /dev/video10 --resolution max
 Restart=always
 RestartSec=5
-# The scrcpy server jar is written to $TMPDIR before `adb push`.
 PrivateTmp=yes
 Environment=RUST_LOG=info
 

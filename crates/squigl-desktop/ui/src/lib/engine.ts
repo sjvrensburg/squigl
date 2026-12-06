@@ -6,11 +6,9 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export type Rotation = "none" | "cw90" | "cw180" | "cw270";
 export type Facing = "back" | "front";
 export type SourceSpec =
-  | { kind: "phone" }
   | { kind: "replay"; path: string }
   | { kind: "image"; path: string }
   | { kind: "test-pattern" }
-  | { kind: "network" }
   | { kind: "usb" };
 
 export type DisplayMode =
@@ -44,7 +42,6 @@ export type Theme = "dark" | "light" | "high-contrast-yellow" | "high-contrast-w
 export interface DesktopConfig {
   theme: Theme;
   single_key_shortcuts: boolean;
-  tailscale_https: boolean;
   /** Action to key, for keys moved from their defaults. */
   shortcuts: Record<string, string>;
 }
@@ -129,13 +126,7 @@ export interface Config {
 
 /** Why the picture is not coming, in terms of what a person can do (squigl_engine::stream::Problem). */
 export type Problem =
-  | "adb-missing"
-  | "no-phone"
-  | "unauthorized"
-  | "offline"
-  | "several-phones"
   | "camera-in-use"
-  | "android-too-old"
   | "file-missing"
   | "usb-no-phone"
   | "usb-switch"
@@ -146,13 +137,7 @@ export type Problem =
   | "other";
 
 export const PROBLEMS: Problem[] = [
-  "adb-missing",
-  "no-phone",
-  "unauthorized",
-  "offline",
-  "several-phones",
   "camera-in-use",
-  "android-too-old",
   "file-missing",
   "usb-no-phone",
   "usb-switch",

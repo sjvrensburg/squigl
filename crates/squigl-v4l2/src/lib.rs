@@ -11,4 +11,4 @@
 pub mod loopback;
 mod sink;
 
-pub use sink::{LazyV4l2Sink, V4l2Sink};
+pub use sink::V4l2Sink;

@@ -1020,9 +1020,9 @@ mod tests {
     use super::super::{Command, EngineDeps, EngineOptions, Event, Reply};
     use super::*;
     use crate::config::Config;
+    use crate::stream::PhoneOptions;
     use crate::stream::{Resolution, SourceSpec, StreamConfig};
     use crate::transcribe::{BackendConfig, Reading, Transcriber};
-    use squigl_core::ConnectOptions;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex};
@@ -1317,7 +1317,7 @@ mod tests {
             config,
             StreamConfig {
                 source: SourceSpec::Image(path),
-                options: ConnectOptions::default(),
+                options: PhoneOptions::default(),
                 resolution: Resolution::PhoneDefault,
                 tee_device: None,
             },

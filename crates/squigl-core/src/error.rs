@@ -2,31 +2,6 @@ use std::io;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error(
-        "adb not found: install Android platform-tools (android-tools on Linux), or set \
-         SQUIGL_ADB to the adb executable"
-    )]
-    AdbNotFound,
-
-    #[error("adb command failed: {0}")]
-    AdbCommand(String),
-
-    #[error("no Android device found (is USB debugging enabled and authorized, or the phone reachable over Wi-Fi?)")]
-    NoDevice,
-
-    #[error(
-        "the phone has not allowed USB debugging from this computer yet: unlock it and tap Allow"
-    )]
-    DeviceUnauthorized,
-
-    #[error(
-        "the phone is connected but not responding (adb lists it as offline); reconnect the cable"
-    )]
-    DeviceOffline,
-
-    #[error("unexpected scrcpy protocol data: {0}")]
-    Protocol(String),
-
     /// Nothing on USB looks like a phone.
     #[error("no phone found on USB: plug it in with a cable that carries data, and unlock it")]
     NoUsbPhone,

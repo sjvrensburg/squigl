@@ -3,7 +3,7 @@ import { SLIDER_STEPS, cameraLabels, fromSlider, toSlider, zoomBounds } from "./
 import type { StreamSlice } from "./engine";
 
 const slice = (over: Partial<StreamSlice>): StreamSlice => ({
-  source: { kind: "network" },
+  source: { kind: "usb" },
   status: { state: "streaming", width: 640, height: 480 },
   capabilities: { zoom: true, torch: true, facing: false },
   facing: "back",
@@ -33,8 +33,8 @@ describe("camera picker", () => {
     ]);
   });
 
-  it("gives the phone on USB its zoom range as the camera reports it", () => {
-    expect(zoomBounds(slice({ source: { kind: "usb" }, zoom_range: [0.6, 10] }))).toEqual([0.6, 10]);
+  it("gives the phone its zoom range as the camera reports it", () => {
+    expect(zoomBounds(slice({ zoom_range: [0.6, 10] }))).toEqual([0.6, 10]);
   });
 });
 
@@ -45,11 +45,6 @@ describe("camera zoom", () => {
     expect(zoomBounds(slice({ capabilities: { zoom: false, torch: true, facing: false } }))).toBeNull();
     expect(zoomBounds(slice({ zoom_range: null }))).toBeNull();
     expect(zoomBounds(slice({ zoom_range: [1, 1] }))).toBeNull();
-  });
-
-  it("starts the ADB phone's at 1x, and a paired phone's where it says", () => {
-    expect(zoomBounds(slice({ zoom_range: [0.6, 10] }))).toEqual([0.6, 10]);
-    expect(zoomBounds(slice({ source: { kind: "phone" }, zoom_range: [0.6, 10] }))).toEqual([1, 10]);
   });
 
   it("moves on a logarithmic scale, from end to end exactly", () => {

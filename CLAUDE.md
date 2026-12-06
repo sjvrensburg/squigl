@@ -10,22 +10,21 @@ and magnifier with live handwriting OCR (`crates/squigl-desktop`, the Tauri app,
 with `squigl-math`, its Typst typesetting).
 It also exposes the phone as a plain V4L2 (`/dev/videoN`) webcam (`crates/squigl-cli`,
 a headless CLI) and provides the shared pipeline both are built on (`crates/squigl-core`,
-formerly `phone-cam4linux` -- it's the plumbing: scrcpy protocol, H.264 decode, pixel
-conversion, V4L2 sink). `docs/roadmap.md` is the phased plan the workspace is being
+formerly `phone-cam4linux` -- it's the plumbing: the accessory link, H.264 decode, pixel
+conversion). `docs/roadmap.md` is the phased plan the workspace is being
 restructured by; the restructure decided on 2026-12-06 (one GUI, the phone over USB
-accessory mode with a companion app in place of ADB and WebRTC, lectern's rectified
-view folded in) is in its spike S9 findings, and ADB and WebRTC below stay until that
-link exists. The on-device capture/encode is **not** reimplemented: the real upstream
-`scrcpy-server.jar` is fetched at build time, embedded, and pushed to the phone over
-ADB. Everything from the socket down is implemented here.
+accessory mode with a companion app in place of ADB and WebRTC -- both gone since --,
+lectern's rectified view folded in) is in its spike S9 findings. The phone's side
+(camera, encoder) is squigl's own app, `android/`.
 
 ## Commands
 
 ```
-cargo build --release                 # fetches scrcpy-server.jar on first build (needs network)
+cargo build --release
 cargo build --release --features ffmpeg   # + system libavcodec decoder (needs full FFmpeg headers)
-cargo test                             # unit tests (the default members: all but squigl-desktop and squigl-speech, which need system headers/web UI built first) (protocol parser, camera listing, pixel conversion, GUI crop geometry, quad rectification)
-cargo test -p squigl-core protocol::tests::parses_codec_meta   # single test
+cargo test                             # unit tests (the default members: all but squigl-desktop and squigl-speech, which need system headers/web UI built first)
+cargo test -p squigl-core accessory::wire::tests::the_layout_is_what_the_app_writes   # single test
+(cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug)   # the phone's app (JDK 21, Android SDK 36)
 cargo test -p squigl-models --release glmocr_handwriting -- --ignored --nocapture   # GLM-OCR vs recorded readings; run after an ort bump
 cargo clippy --all-targets [--features ffmpeg]
 cargo fmt --all -- --check             # CI enforces this and clippy -D warnings, both feature sets
@@ -47,17 +46,16 @@ under `squigl-desktop` below). Locally the end-to-end suite needs the desktop aw
 the screen blanked WebKitGTK stops drawing and a WebDriver drag hangs (CI runs it
 under Xvfb).
 
-Run against a phone (USB debugging authorized, Android 12+):
+Run against a phone (the app installed, Android 11+; see "The accessory link"):
 ```
 ./target/release/squigl-cli --list-sizes
 ./target/release/squigl-cli --facing back --resolution max --bitrate 30 --device /dev/video10
+./target/release/squigl-cli --usb-selftest
 ```
 
 Testing tips (no `ffmpeg` CLI needed): grab a frame from the loopback with
 `gst-launch-1.0 -q v4l2src device=/dev/video10 num-buffers=1 ! videoconvert ! jpegenc ! filesink location=f.jpg`;
-`RUST_LOG=debug` prints a 5 s throughput report and relays the scrcpy server's own log.
-The phone's camera app must be closed (`adb shell input keyevent KEYCODE_HOME`) or the
-server fails with `CAMERA_IN_USE`.
+`RUST_LOG=debug` prints the link's messages.
 
 Exercise the whole V4L2 sink path with **no phone attached**:
 ```
@@ -71,13 +69,6 @@ Record the phone once, then run anything against the recording with **no phone**
 ./target/release/squigl-cli --replay desk.sqrec --device /dev/video10                 # loops
 ./target/release/squigl --replay desk.sqrec --dev-keys "b" --dev-snapshot-after 20 --dev-snapshot-path /tmp/gui.png
 ```
-
-Exercise the WebRTC source (no ADB, no phone -- any browser on the LAN works for
-testing, `--webrtc-bind 127.0.0.1` even lets you test from the same machine):
-```
-./target/release/squigl-cli --webrtc --webrtc-bind 127.0.0.1 --device /dev/video10
-```
-then open `https://127.0.0.1:8443/` and accept the self-signed certificate warning.
 
 ## Releases
 
@@ -93,125 +84,46 @@ with egui (`models.rs` still looks beside `$APPIMAGE`). Cut one with
 `LICENSE` is Apache-2.0 and `NOTICE` lists third-party terms -- keep it current when a
 component is added (a model, a runtime, ported code).
 
-## Build-time network dependency
-
-`crates/squigl-core/build.rs` downloads `scrcpy-server-v<SCRCPY_VERSION>` from GitHub
-releases and verifies it against a pinned `SERVER_SHA256`, writing it to `OUT_DIR`
-for `include_bytes!`. Consequences:
-
-- A clean build needs network access. For offline/CI builds, pre-fetch the jar and
-  point `SQUIGL_SERVER_JAR=/path/to/scrcpy-server.jar` at it (the old name,
-  `PHONE_CAM4LINUX_SERVER_JAR`, still works).
-- Bumping the scrcpy version means changing **both** `SCRCPY_VERSION` and
-  `SERVER_SHA256` together, and re-checking `protocol.rs` (see below).
-
 ## Architecture
 
-The pipeline, in data-flow order (1-6 in `crates/squigl-core/src/`, which has no
-Linux-specific code; 7 in `crates/squigl-v4l2/src/`):
+The pipeline, in data-flow order (1-5 in `crates/squigl-core/src/`, which has no
+Linux-specific code; 6 in `crates/squigl-v4l2/src/`):
 
-1. **`adb.rs`** — shells out to the `adb` binary (not a Rust ADB lib; see the
-   module doc for why), found by `locate()`: `$SQUIGL_ADB`, next to the executable,
-   `$ANDROID_HOME`/`$ANDROID_SDK_ROOT` `platform-tools`, then `PATH`; spawned with
-   `CREATE_NO_WINDOW` on Windows (no console flashing up over the window). Pushes
-   the jar, sets up `adb forward tcp:0 localabstract:scrcpy_<scid>`, and launches
-   the server via `app_process`. Also `connect_tcp` / `enable_tcpip` for
-   Wi-Fi (`adb connect` exits 0 even on failure -- the verdict is in its text).
-2. **`session.rs`** — the orchestrator and public API (`CameraSession`, `ConnectOptions`,
-   `Facing`). `connect()` starts the server with a fixed set of scrcpy options and
-   completes the handshake; `connect_with_stop()`/`run(sink, stop)`; the latter is the blocking decode→sink loop
-   (stop flag checked per packet / every 500 ms; `STALL_TIMEOUT` of silence →
-   `Error::StreamStalled`). The server's stdout/stderr is relayed into `log`.
-   **`cameras.rs`** parses the server's `list_camera_sizes=true` report.
-3. **`protocol.rs`** — parses scrcpy's **undocumented** video-socket wire format
-   (4-byte codec id, then 12-byte packet headers: a *session meta* packet carrying
-   width/height before each encoder session, else pts/flags + size + Annex-B payload;
-   flag bits 63/62/61 = session/config/keyframe). Reverse-engineered against the pinned
-   server version (4.1; 3.x had a 12-byte codec header and no session packets) and
-   unit-tested against hand-built fixtures. A mid-stream session meta at a new size ends
-   the session with `Error::StreamResized` so the reconnect loop reopens the sink.
-4. **`decode.rs`** — Annex-B → I420 via `openh264` (statically linked via `source`
+1. **`accessory/`** -- the phone on USB and the session with its app (see "The
+   accessory link" below): `AccessorySession::connect_usb`, `start(Start, stop)`,
+   then `run(sink, stop)`, the blocking decode→sink loop (stop flag checked per
+   packet; `packet::STALL_TIMEOUT` of silence → `Error::StreamStalled`; a restart at
+   another size → `Error::StreamResized`).
+2. **`packet.rs`** -- `FramePacket` (an Annex-B access unit, or parameter sets),
+   `CodecMeta`, `Facing`: what every source and a recording are made of.
+3. **`decode.rs`** — Annex-B → I420 via `openh264` (statically linked via `source`
    feature) or, with the `ffmpeg` feature, system libavcodec (`Backend::Ffmpeg`).
-5. **`convert.rs`** — I420 → packed YUYV422 (V4L2) and → RGBA8 (whole, cropped region, or
+4. **`convert.rs`** — I420 → packed YUYV422 (V4L2) and → RGBA8 (whole, cropped region, or
    decimated for a preview) for on-screen display.
-6. **`sink.rs`** — the `FrameSink` trait `run()` feeds (implemented by `V4l2Sink` and by any
+5. **`sink.rs`** — the `FrameSink` trait `run()` feeds (implemented by `V4l2Sink` and by any
    `FnMut(&YuvFrame) -> Result<()>` closure, which is how a GUI gets frames).
-7. **`squigl-v4l2`** — the Linux-only crate (empty on other targets): `V4l2Sink`, the
-   `v4l` crate's mmap output stream to `/dev/videoN`; `LazyV4l2Sink`, which opens one at
-   the first frame's size (for WebRTC, which announces no size up front); and
-   `loopback.rs`, which auto-loads `v4l2loopback` via `pkexec modprobe` if the device
-   node is missing. The GUI depends on it only on Linux (`--device` is cfg'd out
-   elsewhere).
+6. **`squigl-v4l2`** — the Linux-only crate (empty on other targets): `V4l2Sink`, the
+   `v4l` crate's mmap output stream to `/dev/videoN`, and `loopback.rs`, which
+   auto-loads `v4l2loopback` via `pkexec modprobe` if the device node is missing. The
+   GUI depends on it only on Linux (`--device` is cfg'd out elsewhere).
 
-**`replay.rs`** records a session (`CameraSession::record_to`, a tee of the packets
-`run` reads) and plays it back (`Replay::run`, same shape as `CameraSession::run`,
+**`replay.rs`** records a session (`AccessorySession::record_to`, a tee of the packets
+`run` reads) and plays it back (`Replay::run`, same shape as a session's `run`,
 paced by the recorded pts, optionally looping). The format is squigl's own (`SQGLREC1`
-magic, size, then pts/flags/length/Annex-B per packet), not scrcpy's wire format, so
-recordings outlive a scrcpy bump. The engine's stream worker plays one in place of the
+magic, size, then pts/flags/length/Annex-B per packet), not the link's, so recordings
+made over ADB still play. The engine's stream worker plays one in place of the
 phone when `StreamConfig::source` is `SourceSpec::Replay` (`squigl --replay FILE`). Its
 tests encode synthetic recordings with openh264, so no binary fixture is checked in.
 **`test_pattern.rs`** is the third no-phone source (colour bars, `TestPattern::run`), and
 `convert::rgba_to_i420` turns a still image into a frame.
 
-**`webrtc_source.rs`** is a second, independent camera source alongside `session.rs`,
-for phones that stream over the network instead of ADB (there's no squigl-side app to
-push here, unlike scrcpy-server -- the phone side is a browser page doing
-`getUserMedia` and posting an SDP offer over HTTP, WHIP-style). `WebrtcSource::accept_offer`
-drives `str0m` (a sans-I/O WebRTC/ICE/DTLS/SRTP implementation, chosen because it fits
-this crate's synchronous style with no async runtime) to answer the offer, restricted to
-the codecs the configured decoder handles: VP9 and VP8 (FFmpeg backend only) plus
-H.264, in the page's preference order; `run` then blocks decoding
-frames the same way `CameraSession::run` does. str0m's depacketizers hand back complete
-frames (Annex-B for H.264, raw frames for VP8/VP9), feeding `decode::Decoder::decode`
-in the form each codec expects. Camera controls go over a data channel the
-page opens (`CONTROL_CHANNEL`, JSON text): the page reports a `RemoteCamera` (zoom range,
-zoom, torch -- `getCapabilities`/`getSettings`; `getUserMedia` asks `zoom: true`, without
-which Chrome hides it) on opening and exactly once per message, and takes `{"zoom": r}` /
-`{"torch": b}` (`applyConstraints`); `WebrtcSource::control()` is a `WebrtcControl`
-usable from any thread, keeping only the newest zoom and torch to send (the session loop
-wakes at least every 50 ms to send them) and showing what was asked until every message
-is answered, so a stale report does not jump a slider back. LAN-only by design: a host ICE candidate
-on the bound interface, no STUN/TURN, no auth.
-
 `crates/squigl-cli` is a clap CLI over this library (`linux.rs`; on other OSes
-`main.rs` only says it needs Linux, so the workspace builds everywhere); it owns the
-policy bits: Ctrl-C/SIGTERM
-handling, the reconnect-with-backoff loop (keeping the V4L2 sink open across sessions),
-`--list-sizes` and `--resolution max`. `--webrtc` switches to the WebRTC source instead of
-ADB: `webrtc_server.rs` runs `squigl-pairing`'s server (at `--webrtc-bind`, or every
-LAN and overlay address, each printed) and streams each session to the V4L2 device (one at a time: its `on_session` turns a second phone away with a 503).
-`contrib/` has boot-time loopback config and a systemd user unit.
-
-`crates/squigl-pairing` is the phone-pairing server both the CLI and the desktop app use:
-`PairingServer::start(PairingOptions { addresses, port, decoder, cert_dir,
-tailscale_https }, on_session)` runs a `tiny_http` HTTPS server per address (one token
-for all; the WebRTC host candidate is the address the offer came in at) serving `capture.html` (the `getUserMedia` +
-`RTCPeerConnection` page, with `setCodecPreferences` ordering the codecs squigl
-decodes -- VP9, VP8, then H.264) at `/` and a minimal WHIP-shaped ingest endpoint at
-`POST /whip`, both answering only with this start's random `?t=` token (403 otherwise);
-an accepted offer's `WebrtcSource` goes to `on_session` before the answer is sent (an
-`Err` there is a 503). `offers()` is each address's `Offer` (network, URL with token,
-whether the certificate is trusted), `url()` the first's, and `qr_svg(url)` a QR code
-(`qrcode`, black on white). `addresses()` (`addresses.rs`, via `if-addrs`) lists what a
-phone could pair at: IPv4 LAN addresses (the default route's first) named Wi-Fi/Wired/
-Local from the interface name, then overlays -- Tailscale (`tailscale*`, or 100.64/10),
-ZeroTier (`zt*`), Nebula (`nebula*`) -- with loopback, link-local, public and container/
-VM bridges (`docker*`, `br-*`, `virbr*`, `vEthernet*`…) left out; `classify` is the
-pure, tested part. A phone on another network pairs through an overlay both are on
-(squigl embeds none: a browser cannot join one). With `tailscale_https`
-(`tailscale.rs`; the desktop's opt-in `[desktop].tailscale_https`, off by default since
-issuing it puts the machine's name in public CT logs) the Tailscale address is offered as
-`https://machine.tailnet.ts.net` with `tailscale cert`'s Let's Encrypt certificate when
-`tailscale status --json` lists the name in `CertDomains` (on Linux the user must be the
-tailnet's operator); else it falls back to the self-signed one. The certificate is `rcgen` self-signed (`getUserMedia`
-needs a secure context and a LAN IP isn't CA-certifiable, so the phone's browser warns);
-with `cert_dir` it is kept (`pairing.crt`/`.key`/`.names`, the key 0600; its names are
-every offered IP) and remade only when the addresses change, so each phone warns once; the CLI passes none (a fresh one per
-run). Port 8443 unless taken (Firefox keys its exception on host and port). `docs/pairing.md` is the user-facing account of what a firewall must let in (that TCP port; a free UDP port per session, `webrtc_source.rs` binds port 0) per OS. Its
-`testing` feature has `FakePhone`: str0m as the browser, sending openh264 colour bars
-from 127.0.0.1, which the pairing and engine tests stream through a real session.
-Stopping the server closes the listener, but a connection kept alive goes on hanging
-(tiny_http keeps its thread): a test's request needs a connection of its own.
+`main.rs` has only `--list-sizes` and `--usb-selftest`, so the workspace builds
+everywhere and the link can be checked on Windows); it owns the policy bits:
+Ctrl-C/SIGTERM handling, the reconnect-with-backoff loop (keeping the V4L2 sink open
+across sessions; a Stop on the phone ends it), `--list-sizes`, `--camera`,
+`--resolution max` and the self-test (`usb.rs`). `contrib/` has boot-time loopback
+config, the udev rule and a systemd user unit.
 
 `crates/squigl-engine` is the app's UI-independent half -- no UI toolkit and no ONNX
 Runtime (`cargo tree -p squigl-engine` must show none: the built-in models implement
@@ -256,19 +168,14 @@ change of kind, download progress per whole per cent or 250 ms); `config.rs`: th
 new, `every_section_round_trips` guards against one front end dropping another's
 fields);
 `stream.rs`: worker thread with the reconnect loop, publishing the latest `YuvFrame`
-from the `SourceSpec` in `StreamConfig::source` -- `Phone` (the ADB session, per the
-config's `options`/`resolution`, which are kept while another source is in use),
-`Replay`, `Image` (EXIF-oriented, trimmed to even size, published once),
-`TestPattern` or `Network` (a phone paired by QR code: `Shared::pair`/`Engine::pair`
-hands a session over -- a second replaces the first -- and the worker streams it,
-sized at its first frame, then waits for the next; until one comes the status is
-`Connecting`); `SourceSpec::capabilities()` says which camera controls exist (the
-ADB phone has zoom, torch and facing; `set_zoom` is a no-op without), and
-`Shared::capabilities()` adds a paired phone's from its `WebrtcControl` (zoom and
-torch as its camera reports them: its zoom is any ratio in range, sent at once and
-never walked in steps, and nothing of it touches the ADB phone's `options`), and
-`Shared::use_source` switches through a restart (the 1.5 s camera-release grace only
-between two phone sessions);
+from the `SourceSpec` in `StreamConfig::source` -- `Usb` (the phone, per the
+config's `options`, a `PhoneOptions`, and `resolution`, which are kept while another
+source is in use), `Replay`, `Image` (EXIF-oriented, trimmed to even size, published
+once) or `TestPattern`; `Shared::capabilities()` says which camera controls exist
+(the phone's camera as its app listed it: zoom, torch, and "facing" when there is
+another camera to switch to; `set_zoom` is a no-op without), zoom is any ratio in
+range, sent at once (`step_zoom` multiplies by `ZOOM_STEP`), and `Shared::use_source`
+switches through a restart;
 `geometry.rs`: `Crop` and `Selection` in *view* (rotated) coordinates, mapped back to
 the source frame by `Crop::to_source`, and `zoom_to_view`; `render.rs`:
 `render_region`, and `render_selection`, which paints erasures before rectifying and
@@ -312,8 +219,8 @@ Linux ones, unchanged -- `linux_paths_are_unchanged` holds that).
 
 `crates/squigl-desktop` is the app, a Tauri 2 window (binary `squigl`; roadmap Phase
 4 on; a workspace member but not a default one, since Tauri embeds the built web UI
-at compile time). Its options are few -- `--serial`, `--connect`, `--device` (Linux:
-the engine's V4L2 tee), `--open`, `--replay` -- the rest is in the window. `host.rs`: one thread owns the `Engine` and serves
+at compile time). Its options are few -- `--device` (Linux: the engine's V4L2 tee),
+`--open`, `--replay` -- the rest is in the window. `host.rs`: one thread owns the `Engine` and serves
 everything through one channel -- `dispatch`ed commands, `subscribe`d event
 channels (every slice on subscribing; the stream slice held to 4 Hz), plane
 requests, the display table, `Stop` on exit; `transport.rs`: the frame WebSocket
@@ -345,19 +252,17 @@ missing at start (the same conversion and table on the CPU; it matched WebGL2 to
 under 0.1/255 on average in a side-by-side snapshot); a lost WebGL context is
 restored, not swapped (a canvas that gave a WebGL context cannot give a 2D one).
 When the stream waits on a `stream::Problem` (worked out by `stream::classify` from
-the error chain: core's `AdbNotFound`/`NoDevice`/`DeviceUnauthorized`/
-`DeviceOffline`, a missing file, then adb's and the scrcpy server's own words --
-"multiple devices", "not supported before Android 12", `CAMERA_IN_USE`),
-`Connection.svelte` shows `lib/guidance.ts`'s plain-language steps for it (adb's
-install advice per platform) with Try now / Open an image instead / Hide, and takes
-focus when the problem changes. `adb::pick_device` reports an unauthorized or
-offline phone as such rather than "no device".
+the error chain: core's USB errors, what the app refused with, a missing file),
+`Connection.svelte` shows `lib/guidance.ts`'s plain-language steps for it (per
+platform: the udev rule on Linux, USB debugging and the driver on Windows) with Try
+now / Open an image instead / Hide, and takes focus when the problem changes.
 Hidden flags `--dev-keys "r + m"`, `--dev-snapshot-after SECS --dev-snapshot-path
 FILE` (the canvas as PNG, then quit), `--dev-stats` (frames drawn per second and the
 request-to-drawn times, to the log), `--dev-canvas2d`, `--dev-config FILE` (start from
 the defaults, save there), `--dev-text-scale F`, `--dev-window-size WxH`,
-`--dev-fake-phone` (pairs `FakePhone` at start, with zoom and a torch; `dev_phone_camera`
-reads what it was asked: the e2e test of the camera controls), `--dev-pairing-bind IP,...` (pair at 127.0.0.1, say, not this machine's addresses; comma-separated, since msedgedriver keeps only the last of a repeated switch) and `--dev-probe` (`window.squiglProbe`:
+`--dev-fake-usb` (the phone played by core's `FakePhone`, a back camera with zoom
+and a torch and a front one with neither; `dev_usb_phone` reads what it was asked:
+the e2e test of the camera controls and the picker) and `--dev-probe` (`window.squiglProbe`:
 the last frame's header, and drawn pixels beside `Engine::displayed_pixel`, the
 engine's reference -- what `e2e/app.test.mjs` checks each display mode with) drive it
 from a script; page errors and warnings go to the app's log (target `page`). The page
@@ -369,15 +274,10 @@ and on Windows an unknown argument is logged and skipped (msedgedriver passes Ch
 The main window is built in `setup` (`"create": false` in `tauri.conf.json`) so that,
 on Windows, `WEBVIEW2_USER_DATA_FOLDER`/`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (how
 msedgedriver passes its DevTools port and folder) are applied over wry's own.
-Pair phone (`Pair.svelte`, `pairing.rs`) runs the pairing server only while its dialog
-is open (`pairing_start`/`pairing_stop`; the certificate beside the settings file) and
-shows each network's QR code (a radio group picks it when there are several), the
-address with Copy, what the phone's browser will ask, and what to do when the phone is on
-another network; `pairing_start` is async (a `tailscale cert` can take a while); a phone
-that pairs goes to the engine through the host (`Host::pair`) and closes the dialog.
 The camera's own zoom (a slider, 0-100 over the log of the range, `lib/camera.ts`, so
 its ends are exact and an arrow key is a visible step; `[`/`]` move 4 grid steps) and
-torch (`t`) appear in the toolbar when the stream slice's capabilities have them.
+torch (`t`) appear in the toolbar when the stream slice's capabilities have them, and
+the Camera picker when the phone lists more than one (`cameraLabels`).
 After changing the UI, `npm run build` before `cargo build`: the binary embeds `ui/dist`.
 Reading (roadmap Phase 8): the app is built with the built-in models
 (`local-model`, default; `engine_deps` in `main.rs`, prepared only on
@@ -451,9 +351,8 @@ Settings also edits the reading models (`lib/backends.ts`), the prompts
 Reading pane's "What will be read" (`WhatIsRead.svelte`, `lib/crop.ts`) shows the box
 as `render_selection` makes it (the `selection_image` command: header + RGBA, at most
 1920 on its longer side) with the `[enhance]` controls live. What egui had and the app
-does not, by decision: detachable panes, painting erasures on the crop, the facing
-switch and the phone's size, bitrate and decoder options (camera choice is rebuilt
-against the accessory app's camera list).
+does not, by decision: detachable panes, painting erasures on the crop, and the
+phone's size, bitrate and decoder options.
 
 `crates/squigl-misaki`: Misaki's English G2P (hexgrad/misaki `en.py` at fba1236,
 Apache-2.0) ported -- `lexicon.rs` function for function (gold/silver dictionaries,
@@ -511,7 +410,7 @@ found via the `$ORIGIN` rpath from `build.rs`. Without `local-model` the app bui
 without any of this. `XDG_CONFIG_HOME` (or `--dev-config FILE`) points it at a scratch
 settings file.
 
-### The accessory link (the phone over USB; replaces ADB and WebRTC, which go next)
+### The accessory link (the phone over USB)
 
 `crates/squigl-core/src/accessory/`: `wire.rs` is squigl's own protocol with its app
 (kind u8, length u32 LE, payload; video binary, the rest JSON; the table is in its
@@ -547,26 +446,11 @@ StoppedOnPhone, CameraDenied}`; `StoppedOnPhone` is held until a restart or the 
 goes. `Shared::attach` (and the desktop's `--dev-fake-usb`, `dev_usb_phone`) puts a
 link in the USB one's place; from then the worker touches no real USB. A new source
 and its restart flag are set under the config lock, which the worker's loop takes to
-clear the flag: do not split them. The desktop's phone is `Usb` unless `--serial` or
-`--connect` names an ADB one (`phone_source`). CLI: `--usb`, `--camera`,
-`--usb-selftest [--attended] [--selftest-log FILE]` (the latter also off Linux).
+clear the flag: do not split them. CLI: `--camera`,
+`--usb-selftest [--attended] [--selftest-log FILE]` (the latter also off Linux;
+`--usb` is accepted and means nothing now).
 `contrib/70-squigl.rules` is the udev rule. Testing against the phone:
 `cargo run --release -p squigl-core --example accessory_probe -- max 6`.
-
-### Non-obvious protocol details (hard-won, don't regress)
-
-These are load-bearing and were each the cause of a real failure during bring-up:
-
-- **`tunnel_forward=true` is required.** We reach the server through `adb forward`, so
-  the server must *listen*; its default assumes `adb reverse` (connect-back).
-- **`send_dummy_byte=true` + read that byte before the codec header.** With `adb forward`,
-  the local TCP connect succeeds *before* the device-side socket exists, so an early
-  read gets EOF. `connect_with_retry` reconnects until the dummy byte arrives.
-- **`send_stream_meta=true`** is the 4.x name of what 3.x called `send_codec_meta`;
-  the server only warns about unknown options, so a stale name silently changes the
-  stream layout.
-- **`scid` must fit in a signed 32-bit int.** scrcpy parses it with `Integer.parseInt(v, 16)`,
-  so the top bit must be 0 (first hex digit ≤ 7). `random_scid_hex8` masks with `0x7fffffff`.
 
 ### Resolution ceiling
 
@@ -575,33 +459,23 @@ parser: 3840x2160 and 2992x2992 fit, 4000x3000 does not (`dsNoParamSets`, native
 error 16). `decode::MAX_MACROBLOCKS` / `Backend::fits` encode this so the CLI rejects
 oversized modes up front. The `ffmpeg` feature has no such limit (4000x3000 verified).
 
-Separately, camera sizes that aren't multiples of 8 (4000x2250) fail on the *phone*:
-scrcpy rounds them for the encoder and the camera refuses the rounded size
-(`onConfigureFailed`, stream connects but no packets ever arrive). `cameras::is_usable_size`
-filters these.
+The app lists the camera's sizes unfiltered (even ones only): 4000x2250 streams.
+The multiple-of-8 rule of the ADB days was scrcpy's rounding, not the camera's.
 
 libavcodec gotchas in the ffmpeg backend: `avcodec_receive_frame` unrefs its destination
 before returning EAGAIN (so drain into a scratch frame and swap), and an SPS/PPS-only
-packet is "invalid data" (so it is prepended to the next packet, as scrcpy does).
+packet is "invalid data" (so it is prepended to the next packet).
 
 ## Camera controls
 
-scrcpy 4.x exposes exactly two: zoom (`camera_zoom=` at start, Camera2
-`CONTROL_ZOOM_RATIO`, Android 11+; the range comes from `--list-sizes` /
-`CameraInfo::zoom_range`) and torch (`camera_torch=`). Both are also live control-socket
-messages (TYPE_CAMERA_ZOOM_IN/OUT = 19/20, step ×1.0625; TYPE_CAMERA_SET_TORCH = 18)
--- `ConnectOptions::control` opens that second connection (made right after the video
-socket's dummy byte; only the first connection gets one) and `CameraSession::control()`
-hands out a cloneable `CameraControl` usable from any thread while `run()` blocks
-(`crates/squigl-v4l2/examples/control.rs` shows it). The phone never reports the zoom it
-ends up at, so the GUI tracks the step count itself. No exposure, focus or
-white-balance control exists at any version.
+Zoom (Camera2 `CONTROL_ZOOM_RATIO`, any ratio in the range the app's hello lists per
+camera) and torch, as messages on the link (`AccessoryControl`, usable from any
+thread while `run()` blocks); the app answers each with the camera's state, so
+nothing is guessed. A camera starts at 1x with the torch off: the engine brings it
+to where it was left. No exposure, focus or white-balance control yet.
 
 ## Scope
 
-Camera→V4L2 only (no audio, display mirroring, or input control). Two camera sources:
-USB/TCP-IP ADB (`--connect`; the one-time `--tcpip` switch needs USB) via scrcpy-server,
-and `--webrtc` (any browser, no app, LAN only -- see `webrtc_source.rs` above; no
-STUN/TURN means it does not reach a phone outside the local network, and of the ADB path's
-camera controls it has zoom and torch, when the phone's browser offers them, not facing). Cross-platform
+The phone's camera to a window and to V4L2 (no audio yet, no display mirroring or
+input control). One link: USB accessory mode with squigl's app. Cross-platform
 virtual-camera sinks (Windows/macOS) are explicitly out of scope — V4L2 is Linux-only.

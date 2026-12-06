@@ -8,14 +8,6 @@ work. Rust crate dependencies are listed in Cargo.lock with their own licenses
 (all permissive: MIT, Apache-2.0, BSD, Zlib, ISC, MPL-2.0); the components below
 are the ones that are not ordinary crate dependencies or that deserve a note.
 
-scrcpy-server (https://github.com/Genymobile/scrcpy)
-  Copyright Genymobile and contributors. Apache License 2.0.
-  The upstream-built scrcpy-server jar is downloaded at build time
-  (crates/squigl-core/build.rs, SHA-256 pinned), embedded in the binaries, and pushed
-  to the phone at run time. It is not modified. The video-socket and
-  control-socket wire formats implemented in crates/squigl-core/src were derived by
-  reading its source.
-
 OpenH264 (https://github.com/cisco/openh264)
   Copyright Cisco Systems, Inc. BSD 2-Clause License.
   Compiled from source through the `openh264` crate (feature `source`) and linked

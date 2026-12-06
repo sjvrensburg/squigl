@@ -651,14 +651,6 @@ impl Engine {
         display::lut(&self.config().display)
     }
 
-    /// Shows a phone that paired over the network (a session from
-    /// `squigl-pairing`), in place of whatever was showing.
-    pub fn pair(&mut self, session: squigl_core::WebrtcSource) {
-        self.capture = None;
-        self.worker.shared.pair(session);
-        self.notice(Level::Info, "phone paired");
-    }
-
     /// Shows the phone at the other end of this accessory link, in place of one
     /// found on USB (see [`crate::stream::Shared::attach`]).
     pub fn attach(
@@ -1065,9 +1057,9 @@ fn stream_slice(shared: &Shared, now: Instant) -> StreamSlice {
 mod tests {
     use super::*;
     use crate::model::PhaseCell;
+    use crate::stream::PhoneOptions;
     use crate::stream::Resolution;
     use squigl_core::convert::PlaneFormat;
-    use squigl_core::ConnectOptions;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -1159,7 +1151,7 @@ mod tests {
             config,
             StreamConfig {
                 source,
-                options: ConnectOptions::default(),
+                options: PhoneOptions::default(),
                 resolution: Resolution::PhoneDefault,
                 tee_device: None,
             },

@@ -645,22 +645,6 @@
   {/if}
 
   <fieldset>
-    <legend>Phone pairing</legend>
-    <label>
-      <input
-        type="checkbox"
-        checked={config.desktop.tailscale_https}
-        onchange={(e) => save(desktop("tailscale_https", e.currentTarget.checked))}
-      />
-      Over Tailscale, use Tailscale's certificate (no browser warning)
-    </label>
-    <p class="note">
-      Needs HTTPS turned on for the tailnet. Getting the certificate publishes this
-      computer's Tailscale name in public certificate logs.
-    </p>
-  </fieldset>
-
-  <fieldset>
     <legend>Keyboard</legend>
     <label>
       <input

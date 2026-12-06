@@ -274,11 +274,6 @@ pub struct DesktopConfig {
     /// Keys moved from their defaults: action name to key (the `KeyboardEvent.key`
     /// value). The app knows the actions and their default keys.
     pub shortcuts: BTreeMap<String, String>,
-    /// Pair over Tailscale with Tailscale's own certificate for this machine (when
-    /// the tailnet has HTTPS on), so the phone's browser shows no warning. Off
-    /// unless chosen: getting one puts the machine's tailnet name in the public
-    /// Certificate Transparency logs.
-    pub tailscale_https: bool,
 }
 
 impl Default for DesktopConfig {
@@ -287,7 +282,6 @@ impl Default for DesktopConfig {
             theme: Theme::default(),
             single_key_shortcuts: true,
             shortcuts: BTreeMap::new(),
-            tailscale_https: false,
         }
     }
 }
@@ -368,7 +362,6 @@ mod tests {
             theme: Theme::HighContrastYellow,
             single_key_shortcuts: false,
             shortcuts: [("freeze".to_string(), "Enter".to_string())].into(),
-            tailscale_https: true,
         };
         cfg.speech = SpeechConfig {
             voice: Some("English (Great Britain)".into()),
@@ -390,5 +383,14 @@ mod tests {
         assert_eq!(parsed.display, DisplayConfig::default());
         assert_eq!(parsed.magnifier, MagnifierConfig::default());
         assert_eq!(parsed.phone, PhoneConfig::default());
+    }
+
+    /// A setting that went with pairing over the network is passed over, not an
+    /// error.
+    #[test]
+    fn a_file_with_a_setting_that_is_gone_still_loads() {
+        let parsed: Config =
+            toml::from_str("[desktop]\ntheme = \"light\"\ntailscale_https = true\n").unwrap();
+        assert_eq!(parsed.desktop.theme, Theme::Light);
     }
 }

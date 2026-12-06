@@ -1,4 +1,4 @@
-//! The camera worker thread: connects to the phone (or plays a recording of it),
+//! The camera worker thread: connects to the phone on USB (or plays a recording),
 //! decodes, and publishes the latest frame for the UI, reconnecting with backoff when
 //! the stream drops (the same policy as the `squigl-cli` CLI). Optionally tees every
 //! frame to a V4L2 device too.
@@ -8,17 +8,13 @@ use serde::{Deserialize, Serialize};
 use squigl_core::accessory::{
     usb, wire, AccessoryControl, AccessorySession, LinkReader, LinkWriter,
 };
-use squigl_core::cameras::is_usable_size;
 use squigl_core::convert::rgba_to_i420;
-use squigl_core::decode::YuvFrame;
+use squigl_core::decode::{Backend, YuvFrame};
 use squigl_core::sink::FrameSink;
-use squigl_core::{
-    adb::AdbDevice, CameraControl, CameraInfo, CameraSession, ConnectOptions, Facing, Replay,
-    TestPattern, WebrtcControl, WebrtcSource, ZOOM_STEP,
-};
+use squigl_core::{Facing, Replay, TestPattern};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -52,31 +48,19 @@ pub enum Resolution {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Problem {
-    /// Android's adb tool is not installed (or not found).
-    AdbMissing,
-    /// No phone is connected, or USB debugging is off.
-    NoPhone,
-    /// The phone is waiting for its user to allow USB debugging.
-    Unauthorized,
-    /// The phone is connected but not answering.
-    Offline,
-    /// More than one phone is connected.
-    SeveralPhones,
     /// Another app has the phone's camera.
     CameraInUse,
-    /// The phone's Android is older than the camera needs (12).
-    AndroidTooOld,
     /// The file to show or play is not there or cannot be read.
     FileMissing,
-    /// USB: nothing plugged in looks like a phone.
+    /// Nothing plugged in looks like a phone.
     UsbNoPhone,
-    /// USB: a phone is there and would not go into accessory mode (on Windows, USB
+    /// A phone is there and would not go into accessory mode (on Windows, USB
     /// debugging is off).
     UsbSwitch,
-    /// USB: the phone is in accessory mode and this computer may not open it (the
+    /// The phone is in accessory mode and this computer may not open it (the
     /// udev rule on Linux, the driver on Windows).
     UsbAccess,
-    /// USB: the phone is ready and squigl's app on it does not answer: it is not
+    /// The phone is ready and squigl's app on it does not answer: it is not
     /// installed, Android is still asking whether to open it, or it was closed.
     AppSilent,
     /// The person pressed Stop in the app. Nothing is retried until they say so.
@@ -93,10 +77,6 @@ pub fn classify(error: &anyhow::Error) -> Problem {
     for cause in error.chain() {
         if let Some(e) = cause.downcast_ref::<E>() {
             match e {
-                E::AdbNotFound => return Problem::AdbMissing,
-                E::NoDevice => return Problem::NoPhone,
-                E::DeviceUnauthorized => return Problem::Unauthorized,
-                E::DeviceOffline => return Problem::Offline,
                 E::Recording(_) => return Problem::FileMissing,
                 E::NoUsbPhone => return Problem::UsbNoPhone,
                 E::UsbSwitchRefused(_) => return Problem::UsbSwitch,
@@ -121,43 +101,21 @@ pub fn classify(error: &anyhow::Error) -> Problem {
             return Problem::FileMissing;
         }
     }
-    // The rest is in words: adb's own messages, and the scrcpy server's output
-    // folded into the error.
-    let text = format!("{error:#}");
-    if text.contains("multiple devices") || text.contains("more than one device") {
-        Problem::SeveralPhones
-    } else if text.contains("unauthorized") {
-        Problem::Unauthorized
-    } else if text.contains("device offline") {
-        Problem::Offline
-    } else if text.contains("not found") && text.contains("device") {
-        Problem::NoPhone
-    } else if text.contains("not supported before Android 12") {
-        Problem::AndroidTooOld
-    } else if text.contains("CAMERA_IN_USE") || text.contains("MAX_CAMERAS_IN_USE") {
-        Problem::CameraInUse
-    } else {
-        Problem::Other
-    }
+    Problem::Other
 }
 
 /// Where the worker's frames come from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "path", rename_all = "kebab-case")]
 pub enum SourceSpec {
-    /// The phone over ADB, per [`StreamConfig::options`] and `resolution`.
-    Phone,
     /// A recording made with `squigl-cli --record`, looping.
     Replay(PathBuf),
     /// A still image -- a scanned or photographed page -- shown as one frame.
     Image(PathBuf),
     /// Synthetic colour bars.
     TestPattern,
-    /// A phone's browser over WebRTC, paired by QR code: the sessions
-    /// [`Shared::pair`] hands over, one after another.
-    Network,
     /// The phone over USB as an accessory, with squigl's app on it
-    /// (`squigl_core::accessory`): no ADB, no network.
+    /// (`squigl_core::accessory`), per [`StreamConfig::options`] and `resolution`.
     Usb,
 }
 
@@ -170,12 +128,13 @@ pub struct Capabilities {
 }
 
 impl SourceSpec {
+    /// What the source can do before anything is known of it: nothing. A phone's
+    /// controls are its camera's ([`Shared::capabilities`]).
     pub fn capabilities(&self) -> Capabilities {
-        let phone = *self == SourceSpec::Phone;
         Capabilities {
-            zoom: phone,
-            torch: phone,
-            facing: phone,
+            zoom: false,
+            torch: false,
+            facing: false,
         }
     }
 
@@ -195,14 +154,40 @@ impl SourceSpec {
     /// What to call it in a status line: "phone", or the file's name.
     pub fn describe(&self) -> String {
         match self {
-            SourceSpec::Phone => "phone".to_string(),
             SourceSpec::Replay(path) | SourceSpec::Image(path) => path.file_name().map_or_else(
                 || path.display().to_string(),
                 |n| n.to_string_lossy().into(),
             ),
             SourceSpec::TestPattern => "test pattern".to_string(),
-            SourceSpec::Network => "paired phone".to_string(),
-            SourceSpec::Usb => "phone on USB".to_string(),
+            SourceSpec::Usb => "phone".to_string(),
+        }
+    }
+}
+
+/// How the phone's camera is asked for, and which decoder reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhoneOptions {
+    /// The camera facing this way, unless one was picked by id.
+    pub facing: Facing,
+    pub max_fps: Option<u32>,
+    /// Target H.264 bitrate in bits per second; `None` is 8 Mbit/s.
+    pub bitrate_bps: Option<u32>,
+    /// Which H.264 decoder to use, for recordings too.
+    pub decoder: Backend,
+    /// The zoom ratio to bring the camera to; `None` is 1.0.
+    pub zoom: Option<f32>,
+    pub torch: bool,
+}
+
+impl Default for PhoneOptions {
+    fn default() -> Self {
+        Self {
+            facing: Facing::Back,
+            max_fps: None,
+            bitrate_bps: None,
+            decoder: Backend::default(),
+            zoom: None,
+            torch: false,
         }
     }
 }
@@ -214,7 +199,7 @@ pub struct StreamConfig {
     /// Where frames come from. The phone settings below are kept whichever it is,
     /// so going back to the phone picks them up again.
     pub source: SourceSpec,
-    pub options: ConnectOptions,
+    pub options: PhoneOptions,
     pub resolution: Resolution,
     /// Also write frames to this v4l2loopback device (Linux only; always `None`
     /// elsewhere).
@@ -231,31 +216,15 @@ pub struct Shared {
     /// Bumped on every status change, so a watcher can tell without comparing.
     status_changes: AtomicU64,
     config: Mutex<StreamConfig>,
-    /// The phone's camera listing, fetched once per worker (it costs a server
-    /// round-trip) and reused for `max` resolution and the zoom range.
-    cameras: Mutex<Vec<CameraInfo>>,
-    /// The live session's control channel, while one is up.
-    control: Mutex<Option<CameraControl>>,
-    /// Zoom in [`ZOOM_STEP`] steps from 1.0: where the phone is believed to be (the
-    /// control channel only moves relatively and the phone never reports back) and
-    /// where the user wants it. A dedicated thread walks `applied` towards `target`
-    /// one message at a time, so a fast slider drag queues one step, not fifty.
-    zoom: Mutex<ZoomState>,
-    zoom_changed: Condvar,
-    /// A paired phone's session, from [`Shared::pair`] until the worker takes it.
-    paired: Mutex<Option<WebrtcSource>>,
-    /// The streaming paired phone's camera controls (its zoom and torch, which it
-    /// reports itself: unlike the ADB phone's, nothing is tracked here).
-    remote: Mutex<Option<WebrtcControl>>,
-    /// USB: the cameras the app listed in its hello.
+    /// The cameras the app listed in its hello.
     usb_cameras: Mutex<Vec<wire::Camera>>,
-    /// USB: the camera asked for by id ([`Shared::use_camera`]); otherwise the one
+    /// The camera asked for by id ([`Shared::use_camera`]); otherwise the one
     /// facing as the config says.
     usb_choice: Mutex<Option<String>>,
-    /// USB: the streaming session's controls. Zoom is any ratio in range and the
+    /// The streaming session's controls. Zoom is any ratio in range and the
     /// app reports where it is, so nothing is walked in steps.
     accessory: Mutex<Option<AccessoryControl>>,
-    /// USB: a link handed over by [`Shared::attach`] for the worker to take.
+    /// A link handed over by [`Shared::attach`] for the worker to take.
     attached: Mutex<Option<AttachedLink>>,
     /// Once a link was attached, the worker leaves the real USB alone.
     attach_only: AtomicBool,
@@ -263,20 +232,8 @@ pub struct Shared {
 
 type AttachedLink = (Box<dyn LinkReader>, Box<dyn LinkWriter>);
 
-#[derive(Debug, Clone, Copy)]
-struct ZoomState {
-    applied: i32,
-    target: i32,
-}
-
-/// The zoom grid position the server snaps `ratio` to.
-fn zoom_to_steps(ratio: f32) -> i32 {
-    (ratio.max(1.0).ln() / ZOOM_STEP.ln()).round() as i32
-}
-
-fn steps_to_zoom(steps: i32) -> f32 {
-    ZOOM_STEP.powi(steps)
-}
+/// One step of [`Shared::step_zoom`].
+pub const ZOOM_STEP: f32 = 1.0625;
 
 impl Shared {
     /// The most recently decoded frame, if any.
@@ -317,35 +274,19 @@ impl Shared {
         self.config.lock().unwrap().source.clone()
     }
 
-    /// What the source can do; for a paired phone, what its camera reported.
+    /// What the source can do; for the phone, what its camera reported.
     pub fn capabilities(&self) -> Capabilities {
         let source = self.source();
-        if source == SourceSpec::Usb {
-            let camera = self.usb_camera();
-            return Capabilities {
-                zoom: camera.as_ref().is_some_and(|c| c.zoom.is_some()),
-                torch: camera.as_ref().is_some_and(|c| c.torch),
-                // Another camera to switch to.
-                facing: self.usb_cameras.lock().unwrap().len() > 1,
-            };
-        }
-        if source != SourceSpec::Network {
+        if source != SourceSpec::Usb {
             return source.capabilities();
         }
-        let camera = self.remote().and_then(|r| r.camera());
+        let camera = self.usb_camera();
         Capabilities {
-            zoom: camera.and_then(|c| c.zoom_range).is_some(),
-            torch: camera.and_then(|c| c.torch).is_some(),
-            facing: false,
+            zoom: camera.as_ref().is_some_and(|c| c.zoom.is_some()),
+            torch: camera.as_ref().is_some_and(|c| c.torch),
+            // Another camera to switch to.
+            facing: self.usb_cameras.lock().unwrap().len() > 1,
         }
-    }
-
-    /// The paired phone's controls, while it is the source and streaming.
-    fn remote(&self) -> Option<WebrtcControl> {
-        if self.source() != SourceSpec::Network {
-            return None;
-        }
-        self.remote.lock().unwrap().clone()
     }
 
     /// The cameras of the phone on USB, as its app listed them; empty until it has.
@@ -380,7 +321,7 @@ impl Shared {
     }
 
     /// Shows the phone at the other end of this link ([`SourceSpec::Usb`]) in place
-    /// of one found on USB: how tests and `--dev-fake-phone` put
+    /// of one found on USB: how tests and `--dev-fake-usb` put
     /// `squigl_core::accessory::testing::FakePhone` there. From then on the worker
     /// takes only attached links.
     pub fn attach(&self, reader: Box<dyn LinkReader>, writer: Box<dyn LinkWriter>) {
@@ -403,22 +344,11 @@ impl Shared {
 
     /// The camera's zoom range, once known.
     pub fn zoom_range(&self) -> Option<(f32, f32)> {
-        if self.source() == SourceSpec::Usb {
-            return self.usb_camera().and_then(|c| c.zoom);
-        }
-        match self.remote() {
-            Some(remote) => remote.camera().and_then(|c| c.zoom_range),
-            None => self.camera().and_then(|c| c.zoom_range),
-        }
+        self.usb_camera().and_then(|c| c.zoom)
     }
 
     /// Switches to `source` (through a restart) unless it is already in use.
     pub fn use_source(&self, source: SourceSpec) {
-        if source != SourceSpec::Network {
-            // A session handed over but not yet taken would be stale by the time
-            // the paired phone is the source again.
-            self.paired.lock().unwrap().take();
-        }
         let mut cfg = self.config.lock().unwrap();
         if cfg.source != source {
             cfg.source = source;
@@ -427,177 +357,59 @@ impl Shared {
         }
     }
 
-    /// Shows a paired phone's session ([`SourceSpec::Network`]), in place of
-    /// whatever was showing (another paired phone included).
-    pub fn pair(&self, session: WebrtcSource) {
-        *self.paired.lock().unwrap() = Some(session);
-        if self.source() == SourceSpec::Network {
-            self.restart();
-        } else {
-            self.use_source(SourceSpec::Network);
-        }
-    }
-
-    /// What the phone reported about the current camera, once known; `None` while
-    /// another source is in use.
-    pub fn camera(&self) -> Option<CameraInfo> {
-        if self.source() != SourceSpec::Phone {
-            return None;
-        }
-        let facing = self.facing();
-        self.cameras
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|c| c.facing == Some(facing))
-            .cloned()
-    }
-
     /// The zoom ratio the user asked for (what a slider should show).
     pub fn zoom(&self) -> f32 {
-        if let Some(remote) = self.remote() {
-            return remote.zoom().unwrap_or(1.0);
+        let asked = self.config.lock().unwrap().options.zoom.unwrap_or(1.0);
+        match self.zoom_range() {
+            Some((min, max)) => asked.clamp(min, max),
+            None => 1.0,
         }
-        if self.source() == SourceSpec::Usb {
-            let asked = self.config.lock().unwrap().options.zoom.unwrap_or(1.0);
-            return match self.zoom_range() {
-                Some((min, max)) => asked.clamp(min, max),
-                None => 1.0,
-            };
-        }
-        steps_to_zoom(self.zoom.lock().unwrap().target)
     }
 
-    /// The zoom ratio the phone is believed to be at right now.
+    /// The zoom ratio the phone says its camera is at right now.
     pub fn zoom_applied(&self) -> f32 {
-        if let Some(remote) = self.remote() {
-            return remote.camera().map_or(1.0, |c| c.zoom);
-        }
-        if self.source() == SourceSpec::Usb {
-            return self
-                .accessory()
-                .and_then(|a| a.state().zoom)
-                .unwrap_or_else(|| self.zoom());
-        }
-        steps_to_zoom(self.zoom.lock().unwrap().applied)
+        self.accessory()
+            .and_then(|a| a.state().zoom)
+            .unwrap_or_else(|| self.zoom())
     }
 
-    /// Asks for the camera zoom `zoom` (snapped to the phone's x1.0625 grid; the
-    /// phone clamps to its range). Applied live by the zoom thread when a session is
-    /// up, and remembered for the next connection either way. Returns whether the
-    /// target moved: a value that snaps back to the current grid step (a slider
-    /// re-rounding what it shows) is no change, and so is any zoom while the source
-    /// has none. A paired phone takes any ratio in its range, asked of it at once.
+    /// Asks for the camera zoom `zoom`: any ratio in the camera's range, asked at
+    /// once when a session is up and remembered for the next either way. Returns
+    /// whether it moved; it does not while the source has no zoom.
     pub fn set_zoom(&self, zoom: f32) -> bool {
         if !self.capabilities().zoom {
             return false;
         }
-        if let Some(remote) = self.remote() {
-            let (min, max) = self.zoom_range().unwrap_or((1.0, 1.0));
-            if (remote.zoom().unwrap_or(1.0) - zoom.clamp(min, max)).abs() < 0.005 {
-                return false;
-            }
-            return remote.set_zoom(zoom).is_some();
-        }
-        if self.source() == SourceSpec::Usb {
-            // Any ratio in range, asked at once and remembered for the next session.
-            let (min, max) = self.zoom_range().unwrap_or((1.0, 1.0));
-            let zoom = zoom.clamp(min, max);
-            if (self.zoom() - zoom).abs() < 0.005 {
-                return false;
-            }
-            self.config.lock().unwrap().options.zoom = Some(zoom);
-            if let Some(control) = self.accessory() {
-                if let Err(e) = control.set_zoom(zoom) {
-                    log::warn!("zoom over the accessory link failed: {e}");
-                }
-            }
-            return true;
-        }
-        let target = zoom_to_steps(zoom);
-        let mut state = self.zoom.lock().unwrap();
-        if state.target == target {
+        let (min, max) = self.zoom_range().unwrap_or((1.0, 1.0));
+        let zoom = zoom.clamp(min, max);
+        if (self.zoom() - zoom).abs() < 0.005 {
             return false;
         }
-        state.target = target;
-        let ratio = steps_to_zoom(target);
-        self.config.lock().unwrap().options.zoom = (ratio > 1.0).then_some(ratio);
-        self.zoom_changed.notify_all();
+        self.config.lock().unwrap().options.zoom = Some(zoom);
+        if let Some(control) = self.accessory() {
+            if let Err(e) = control.set_zoom(zoom) {
+                log::warn!("zoom over the accessory link failed: {e}");
+            }
+        }
         true
     }
 
-    /// One grid step in (`+1`) or out (`-1`) from the current target. Returns
-    /// whether the target moved (it does not below 1x).
+    /// [`ZOOM_STEP`] in (`+1`) or out (`-1`) from where the zoom is. Returns
+    /// whether it moved (it does not past the ends of the range).
     pub fn step_zoom(&self, steps: i32) -> bool {
-        if let Some(remote) = self.remote() {
-            return self.set_zoom(remote.zoom().unwrap_or(1.0) * ZOOM_STEP.powi(steps));
-        }
-        if self.source() == SourceSpec::Usb {
-            return self.set_zoom(self.zoom() * ZOOM_STEP.powi(steps));
-        }
-        let target = self.zoom.lock().unwrap().target + steps;
-        self.set_zoom(steps_to_zoom(target.max(0)))
-    }
-
-    /// The zoom thread: walk the applied zoom towards the target, one control message
-    /// at a time, waiting when there is nothing to do.
-    fn run_zoom(&self) {
-        let mut state = self.zoom.lock().unwrap();
-        while !self.stop.load(Ordering::Relaxed) {
-            if state.applied == state.target {
-                state = self
-                    .zoom_changed
-                    .wait_timeout(state, Duration::from_millis(250))
-                    .unwrap()
-                    .0;
-                continue;
-            }
-            let control = self.control.lock().unwrap().clone();
-            let Some(control) = control else {
-                // No session: it will start at the target (see run_session).
-                state.applied = state.target;
-                continue;
-            };
-            let dir = (state.target - state.applied).signum();
-            let sent = if dir > 0 {
-                control.zoom_in()
-            } else {
-                control.zoom_out()
-            };
-            match sent {
-                Ok(()) => state.applied += dir,
-                Err(e) => {
-                    log::warn!("zoom over the control channel failed: {e}");
-                    state.applied = state.target;
-                }
-            }
-        }
+        self.set_zoom(self.zoom() * ZOOM_STEP.powi(steps))
     }
 
     pub fn torch(&self) -> bool {
-        if let Some(remote) = self.remote() {
-            return remote.torch().unwrap_or(false);
-        }
         self.config.lock().unwrap().options.torch
     }
 
-    /// Torch on/off: live when a session is up, and remembered for the next one
-    /// (a paired phone's only while it streams).
+    /// Torch on/off: live when a session is up, and remembered for the next one.
     pub fn set_torch(&self, on: bool) {
-        if let Some(remote) = self.remote() {
-            remote.set_torch(on);
-            return;
-        }
         self.config.lock().unwrap().options.torch = on;
         if let Some(control) = self.accessory() {
             if let Err(e) = control.set_torch(on) {
                 log::warn!("torch over the accessory link failed: {e}");
-            }
-            return;
-        }
-        if let Some(control) = self.control.lock().unwrap().clone() {
-            if let Err(e) = control.set_torch(on) {
-                log::warn!("torch over the control channel failed: {e}");
             }
         }
     }
@@ -608,7 +420,7 @@ impl Shared {
         let mut cfg = self.config.lock().unwrap();
         if cfg.options.facing != facing {
             cfg.options.facing = facing;
-            let phone = matches!(cfg.source, SourceSpec::Phone | SourceSpec::Usb);
+            let phone = cfg.source == SourceSpec::Usb;
             drop(cfg);
             // The camera facing that way, not one picked by id before.
             self.usb_choice.lock().unwrap().take();
@@ -623,10 +435,8 @@ impl Shared {
         self.restart.store(true, Ordering::Relaxed);
     }
 
-    /// The state for a worker that has not connected yet, starting at the
-    /// configured zoom.
+    /// The state for a worker that has not connected yet.
     fn new(config: StreamConfig) -> Self {
-        let start = zoom_to_steps(config.options.zoom.unwrap_or(1.0));
         Self {
             stop: AtomicBool::new(false),
             restart: AtomicBool::new(false),
@@ -635,15 +445,6 @@ impl Shared {
             status_changes: AtomicU64::new(0),
             status: Mutex::new(Status::Connecting),
             config: Mutex::new(config),
-            cameras: Mutex::new(Vec::new()),
-            control: Mutex::new(None),
-            zoom: Mutex::new(ZoomState {
-                applied: start,
-                target: start,
-            }),
-            zoom_changed: Condvar::new(),
-            paired: Mutex::new(None),
-            remote: Mutex::new(None),
             usb_cameras: Mutex::new(Vec::new()),
             usb_choice: Mutex::new(None),
             accessory: Mutex::new(None),
@@ -668,11 +469,6 @@ impl Worker {
     /// status change so the UI can repaint.
     pub fn start(config: StreamConfig, wake: impl Fn() + Send + 'static) -> Self {
         let shared = Arc::new(Shared::new(config));
-        let zoom_shared = Arc::clone(&shared);
-        std::thread::Builder::new()
-            .name("squigl-zoom".into())
-            .spawn(move || zoom_shared.run_zoom())
-            .expect("spawning zoom thread");
         let thread_shared = Arc::clone(&shared);
         let handle = std::thread::Builder::new()
             .name("squigl-stream".into())
@@ -684,11 +480,9 @@ impl Worker {
         }
     }
 
-    /// Asks the worker to stop and waits for it (which shuts the scrcpy server down
-    /// and removes the adb forward).
+    /// Asks the worker to stop and waits for it (which stops the phone's camera).
     pub fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
-        self.shared.zoom_changed.notify_all();
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
@@ -704,7 +498,6 @@ impl Drop for Worker {
 fn run_loop(shared: &Arc<Shared>, wake: &dyn Fn()) {
     const MIN_BACKOFF: Duration = Duration::from_secs(1);
     const MAX_BACKOFF: Duration = Duration::from_secs(10);
-    const RESTART_GRACE: Duration = Duration::from_millis(1500);
     const USB_MAX_BACKOFF: Duration = Duration::from_secs(2);
 
     let mut backoff = MIN_BACKOFF;
@@ -725,22 +518,8 @@ fn run_loop(shared: &Arc<Shared>, wake: &dyn Fn()) {
         if shared.stop.load(Ordering::Relaxed) {
             break;
         }
-        // Only the phone needs a moment to let go of its camera.
-        let to_phone = config.source == SourceSpec::Phone && shared.source() == SourceSpec::Phone;
-        if shared.restart.load(Ordering::Relaxed) && !to_phone {
-            backoff = MIN_BACKOFF;
-            continue;
-        }
         if shared.restart.load(Ordering::Relaxed) {
-            // The phone releases the camera a moment after the server goes; opening
-            // the other camera straight away fails with "device is in the error state".
-            shared.set_status(Status::Waiting {
-                reason: "switching camera".to_string(),
-                retry_at: Instant::now() + RESTART_GRACE,
-                problem: None,
-            });
-            wake();
-            sleep_unless(RESTART_GRACE, || shared.stop.load(Ordering::Relaxed));
+            backoff = MIN_BACKOFF;
             continue;
         }
         let (reason, problem) = match outcome {
@@ -806,7 +585,6 @@ fn run_session(
     let session_stop = &session_stop;
     let frames_before = shared.frames();
     let result = match &config.source {
-        SourceSpec::Phone => run_phone(shared, config, session_stop, tee, wake),
         SourceSpec::Replay(path) => {
             let mut replay = Replay::open(path, config.options.decoder)?.looping(true);
             let size = (replay.meta.width, replay.meta.height);
@@ -843,7 +621,6 @@ fn run_session(
                 |sink| pattern.run(sink, session_stop),
             )
         }
-        SourceSpec::Network => run_paired(shared, config, session_stop, tee, wake),
         SourceSpec::Usb => run_accessory(shared, config, session_stop, tee, wake),
     };
     // Only a session that delivered frames resets the backoff; one that fails right
@@ -851,70 +628,6 @@ fn run_session(
     if shared.frames() > frames_before {
         *backoff = Duration::from_secs(1);
     }
-    result
-}
-
-/// A session with the phone: list its cameras (once), resolve the resolution,
-/// connect and stream.
-fn run_phone(
-    shared: &Arc<Shared>,
-    config: &StreamConfig,
-    session_stop: &AtomicBool,
-    tee: &mut Option<Tee>,
-    wake: &dyn Fn(),
-) -> Result<()> {
-    // List the cameras once: it answers both "what is max" and "what zoom is there".
-    if shared.cameras.lock().unwrap().is_empty() {
-        let device = select_device(&config.options)?;
-        let cameras = squigl_core::list_cameras(&device).context("listing cameras")?;
-        *shared.cameras.lock().unwrap() = cameras;
-    }
-    let resolution = match config.resolution {
-        Resolution::PhoneDefault => None,
-        Resolution::Fixed(w, h) => Some((w, h)),
-        Resolution::Max => {
-            let decoder = config.options.decoder;
-            let size = shared
-                .camera()
-                .ok_or_else(|| {
-                    anyhow::anyhow!("phone reports no {:?}-facing camera", config.options.facing)
-                })?
-                .largest_size(|w, h| is_usable_size(w, h, decoder))
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "camera offers no size the {} decoder can handle",
-                        decoder.name()
-                    )
-                })?;
-            log::info!("maximum resolution resolved to {}x{}", size.0, size.1);
-            Some(size)
-        }
-    };
-    let options = ConnectOptions {
-        resolution,
-        ..config.options.clone()
-    };
-    let mut session = CameraSession::connect_with_stop(options, session_stop)
-        .context("connecting to phone camera")?;
-    let (w, h) = (session.meta.width, session.meta.height);
-    log::info!("streaming {w}x{h}");
-    // The phone starts this session at the configured zoom (snapped to its grid);
-    // anything asked for since is caught up by the zoom thread.
-    shared.zoom.lock().unwrap().applied = zoom_to_steps(config.options.zoom.unwrap_or(1.0));
-    *shared.control.lock().unwrap() = session.control();
-    shared.zoom_changed.notify_all();
-
-    if let Some(path) = &config.tee_device {
-        open_tee(tee, path, w, h)?;
-    }
-
-    shared.set_status(Status::Streaming {
-        width: w,
-        height: h,
-    });
-    let mut sink = |frame: &YuvFrame| deliver(shared, tee, session_stop, wake, frame);
-    let result = session.run(&mut sink, session_stop).context("streaming");
-    *shared.control.lock().unwrap() = None;
     result
 }
 
@@ -940,79 +653,9 @@ fn run_local(
     run(&mut sink).with_context(|| config.source.describe())
 }
 
-/// Paired phones, one session after another: each ends when its phone goes, and
-/// the next waits for [`Shared::pair`]. The size is the browser's choice, known at
-/// the first frame (and it may change: a phone turned on its side).
-fn run_paired(
-    shared: &Shared,
-    config: &StreamConfig,
-    session_stop: &AtomicBool,
-    tee: &mut Option<Tee>,
-    wake: &dyn Fn(),
-) -> Result<()> {
-    let ended = || shared.stop.load(Ordering::Relaxed) || shared.restart.load(Ordering::Relaxed);
-    loop {
-        let mut session = loop {
-            if let Some(session) = shared.paired.lock().unwrap().take() {
-                break session;
-            }
-            if ended() {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        let mut size = None;
-        let mut sink = |frame: &YuvFrame| {
-            let now = (frame.width as u32, frame.height as u32);
-            if size != Some(now) {
-                size = Some(now);
-                if let Some(path) = &config.tee_device {
-                    open_tee(tee, path, now.0, now.1).map_err(|e| {
-                        squigl_core::Error::Io(std::io::Error::other(format!("{e:#}")))
-                    })?;
-                }
-                shared.set_status(Status::Streaming {
-                    width: now.0,
-                    height: now.1,
-                });
-            }
-            deliver(shared, tee, session_stop, wake, frame)
-        };
-        log::info!("a paired phone is streaming");
-        *shared.remote.lock().unwrap() = Some(session.control());
-        // Until frames flow, nothing else would pass a stop or a restart on.
-        let done = AtomicBool::new(false);
-        let result = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                while !done.load(Ordering::Relaxed) {
-                    if ended() {
-                        session_stop.store(true, Ordering::Relaxed);
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            });
-            let result = session.run(&mut sink, session_stop);
-            done.store(true, Ordering::Relaxed);
-            result
-        });
-        shared.remote.lock().unwrap().take();
-        result.context("paired phone")?;
-        if ended() {
-            return Ok(());
-        }
-        log::info!("the paired phone went; waiting for another");
-        shared.set_status(Status::Connecting);
-        wake();
-    }
-}
-
 /// The size to ask a camera of the phone on USB for, per the configured
 /// resolution and what the decoder takes.
-fn usb_size(
-    camera: &wire::Camera,
-    resolution: Resolution,
-    decoder: squigl_core::decode::Backend,
-) -> Result<(u32, u32)> {
+fn usb_size(camera: &wire::Camera, resolution: Resolution, decoder: Backend) -> Result<(u32, u32)> {
     let wanted = match resolution {
         Resolution::Fixed(w, h) => wire::SizeWanted::Exactly(w, h),
         Resolution::Max => wire::SizeWanted::Largest,
@@ -1220,14 +863,6 @@ fn open_tee(_: &mut Option<Tee>, _: &Path, _: u32, _: u32) -> Result<()> {
     anyhow::bail!("writing to a V4L2 device is only possible on Linux")
 }
 
-fn select_device(options: &ConnectOptions) -> Result<AdbDevice> {
-    Ok(match (&options.tcp_address, &options.serial) {
-        (Some(addr), _) => AdbDevice::connect_tcp(addr).context("connecting over Wi-Fi")?,
-        (None, Some(s)) => AdbDevice::with_serial(s),
-        (None, None) => AdbDevice::autodetect()?,
-    })
-}
-
 fn sleep_unless(total: Duration, done: impl Fn() -> bool) {
     let deadline = Instant::now() + total;
     while !done() && Instant::now() < deadline {
@@ -1239,22 +874,13 @@ fn sleep_unless(total: Duration, done: impl Fn() -> bool) {
 mod tests {
     use super::*;
 
-    fn shared() -> Shared {
-        Shared::new(StreamConfig {
-            options: ConnectOptions::default(),
-            resolution: Resolution::PhoneDefault,
-            tee_device: None,
-            source: SourceSpec::Phone,
-        })
-    }
-
     /// A worker given a recording streams it with no phone: the status reports its
     /// size and frames keep arriving past the end, since it loops.
     #[test]
     fn a_worker_plays_a_recording_in_a_loop() {
         use openh264::encoder::Encoder;
         use openh264::formats::YUVBuffer;
-        use squigl_core::protocol::{CodecMeta, FramePacket};
+        use squigl_core::packet::{CodecMeta, FramePacket};
 
         let (w, h) = (64, 48);
         let path = std::env::temp_dir().join(format!("squigl-replay-{}.sqrec", std::process::id()));
@@ -1282,7 +908,7 @@ mod tests {
 
         let mut worker = Worker::start(
             StreamConfig {
-                options: ConnectOptions::default(),
+                options: PhoneOptions::default(),
                 resolution: Resolution::PhoneDefault,
                 tee_device: None,
                 source: SourceSpec::Replay(path.clone()),
@@ -1310,38 +936,12 @@ mod tests {
         assert_eq!(worker.shared.latest().unwrap().width, w);
     }
 
-    /// The zoom slider shows the target rounded to two decimals and writes that back
-    /// every frame; at any zoom off 1x that must not count as a change, or a capture
-    /// is dropped the frame after it is taken.
-    #[test]
-    fn a_rounded_slider_value_is_no_zoom_change() {
-        let s = shared();
-        for steps in 1..60 {
-            assert!(s.set_zoom(steps_to_zoom(steps)));
-            let shown = (s.zoom() * 100.0).round() / 100.0;
-            assert!(
-                !s.set_zoom(shown),
-                "{shown} moved the zoom off step {steps}"
-            );
-            assert_eq!(zoom_to_steps(s.zoom()), steps);
-        }
-    }
-
-    #[test]
-    fn stepping_reports_whether_the_zoom_moved() {
-        let s = shared();
-        assert!(!s.step_zoom(-2), "already at 1x");
-        assert!(s.step_zoom(2));
-        assert!(!s.set_zoom(s.zoom()));
-        assert!(s.set_zoom(1.0));
-    }
-
     /// Starts a worker on `source` with no phone settings to speak of.
     fn worker(source: SourceSpec) -> Worker {
         Worker::start(
             StreamConfig {
                 source,
-                options: ConnectOptions::default(),
+                options: PhoneOptions::default(),
                 resolution: Resolution::PhoneDefault,
                 tee_device: None,
             },
@@ -1366,46 +966,6 @@ mod tests {
                 .context("connecting to phone camera")
                 .unwrap_err()
         };
-        assert_eq!(classify(&wrapped(E::AdbNotFound)), Problem::AdbMissing);
-        assert_eq!(classify(&wrapped(E::NoDevice)), Problem::NoPhone);
-        assert_eq!(
-            classify(&wrapped(E::DeviceUnauthorized)),
-            Problem::Unauthorized
-        );
-        assert_eq!(classify(&wrapped(E::DeviceOffline)), Problem::Offline);
-        let adb = |m: &str| wrapped(E::AdbCommand(m.into()));
-        assert_eq!(
-            classify(&adb(
-                "multiple devices attached ([\"A\", \"B\"]); pass a serial explicitly"
-            )),
-            Problem::SeveralPhones
-        );
-        assert_eq!(
-            classify(&adb("`adb shell` failed: adb: device unauthorized.")),
-            Problem::Unauthorized
-        );
-        assert_eq!(
-            classify(&adb("`adb push` failed: adb: device 'XYZ' not found")),
-            Problem::NoPhone
-        );
-        // The server's own words, folded into the error.
-        let server = |m: &str| {
-            wrapped(E::Protocol(format!(
-                "no packets\nscrcpy server output:\n{m}"
-            )))
-        };
-        assert_eq!(
-            classify(&server(
-                "[server] ERROR: Camera mirroring is not supported before Android 12"
-            )),
-            Problem::AndroidTooOld
-        );
-        assert_eq!(
-            classify(&server(
-                "CameraAccessException: CAMERA_IN_USE (4): connect: camera in use"
-            )),
-            Problem::CameraInUse
-        );
         // The phone on USB.
         assert_eq!(classify(&wrapped(E::NoUsbPhone)), Problem::UsbNoPhone);
         assert_eq!(
@@ -1440,18 +1000,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_phone_has_camera_controls() {
-        let all = Capabilities {
-            zoom: true,
-            torch: true,
-            facing: true,
-        };
-        assert_eq!(SourceSpec::Phone.capabilities(), all);
+    fn a_source_has_no_camera_controls_until_a_phone_lists_them() {
         for other in [
             SourceSpec::Replay("a.sqrec".into()),
             SourceSpec::Image("a.png".into()),
             SourceSpec::TestPattern,
-            SourceSpec::Network,
+            SourceSpec::Usb,
         ] {
             assert_eq!(
                 other.capabilities(),
@@ -1493,7 +1047,7 @@ mod tests {
         // White luma, and the red corner's chroma leans to V.
         assert!(frame.y[3] >= 230, "{:?}", frame.y);
         assert!(frame.v[0] > 150, "{:?}", frame.v);
-        assert!(worker.shared.camera().is_none());
+        assert!(worker.shared.usb_camera().is_none());
         assert!(!worker.shared.capabilities().zoom);
         assert!(!worker.shared.set_zoom(2.0), "an image has no zoom");
 
@@ -1510,106 +1064,6 @@ mod tests {
         ));
         worker.stop();
         std::fs::remove_file(&path).unwrap();
-    }
-
-    #[test]
-    fn the_network_source_waits_for_a_phone_and_lets_go_at_once() {
-        assert_eq!(
-            serde_json::to_string(&SourceSpec::Network).unwrap(),
-            r#"{"kind":"network"}"#
-        );
-        let mut worker = worker(SourceSpec::Network);
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(matches!(worker.shared.status(), Status::Connecting));
-        assert_eq!(worker.shared.frames(), 0);
-
-        let t = Instant::now();
-        worker.shared.use_source(SourceSpec::TestPattern);
-        wait_for(|| worker.shared.frames() > 0);
-        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
-        worker.stop();
-    }
-
-    /// A session as `squigl-pairing` hands one over, from a fake phone.
-    fn paired_phone(size: (usize, usize)) -> (WebrtcSource, squigl_pairing::testing::FakePhone) {
-        let mut session = None;
-        let phone = squigl_pairing::testing::FakePhone::connect(size, |offer| {
-            let local = std::net::Ipv4Addr::LOCALHOST.into();
-            let (accepted, answer) = WebrtcSource::accept_offer(offer, local, Default::default())
-                .map_err(|e| e.to_string())?;
-            session = Some(accepted);
-            Ok(answer)
-        })
-        .unwrap();
-        (session.unwrap(), phone)
-    }
-
-    #[test]
-    fn a_paired_phone_shows_and_a_second_takes_its_place() {
-        let mut worker = worker(SourceSpec::TestPattern);
-        wait_for(|| worker.shared.frames() > 0);
-
-        let (session, _first) = paired_phone((320, 240));
-        worker.shared.pair(session);
-        assert_eq!(worker.shared.source(), SourceSpec::Network);
-        wait_for(|| worker.shared.latest().is_some_and(|f| f.width == 320));
-        assert!(matches!(
-            worker.shared.status(),
-            Status::Streaming {
-                width: 320,
-                height: 240
-            }
-        ));
-
-        let (session, _second) = paired_phone((160, 120));
-        worker.shared.pair(session);
-        wait_for(|| worker.shared.latest().is_some_and(|f| f.width == 160));
-        assert_eq!(worker.shared.latest().unwrap().height, 120);
-        worker.stop();
-    }
-
-    /// A paired phone's zoom and torch are what it reports, and go to it live.
-    #[test]
-    fn a_paired_phone_has_the_zoom_and_torch_it_reports() {
-        let mut worker = worker(SourceSpec::TestPattern);
-        let shared = Arc::clone(&worker.shared);
-        assert!(!shared.set_zoom(2.0), "colour bars have no zoom");
-
-        let (session, phone) = paired_phone((160, 120));
-        shared.pair(session);
-        wait_for(|| shared.capabilities().zoom);
-        assert_eq!(
-            shared.capabilities(),
-            Capabilities {
-                zoom: true,
-                torch: true,
-                facing: false
-            }
-        );
-        assert_eq!(shared.zoom_range(), Some((1.0, 8.0)));
-        assert!(shared.set_zoom(2.5));
-        assert!(!shared.set_zoom(2.501), "a slider re-rounding is no change");
-        assert_eq!(shared.zoom(), 2.5);
-        shared.set_torch(true);
-        assert!(shared.torch());
-        wait_for(|| phone.camera().zoom == 2.5 && phone.camera().torch == Some(true));
-        wait_for(|| shared.zoom_applied() == 2.5);
-        assert!(shared.step_zoom(1));
-        assert!((shared.zoom() - 2.5 * ZOOM_STEP).abs() < 1e-4);
-        assert!(shared.set_zoom(100.0));
-        assert_eq!(shared.zoom(), 8.0, "clamped to the phone's range");
-        assert!(!shared.step_zoom(1), "nothing beyond it");
-
-        // Another source has none of it, and the ADB phone's settings are untouched.
-        shared.use_source(SourceSpec::TestPattern);
-        assert_eq!(
-            shared.capabilities(),
-            SourceSpec::TestPattern.capabilities()
-        );
-        assert_eq!(shared.zoom(), 1.0);
-        assert!(!shared.torch());
-        assert_eq!(shared.config.lock().unwrap().options.zoom, None);
-        worker.stop();
     }
 
     #[test]
@@ -1738,7 +1192,7 @@ mod tests {
         let w = Worker::start(
             StreamConfig {
                 source: SourceSpec::TestPattern,
-                options: ConnectOptions::default(),
+                options: PhoneOptions::default(),
                 resolution: Resolution::Fixed(320, 240),
                 tee_device: None,
             },

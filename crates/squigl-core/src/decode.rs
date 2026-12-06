@@ -77,37 +77,6 @@ pub struct YuvFrame {
     pub v: Vec<u8>,
 }
 
-/// A codec a WebRTC browser may send. The scrcpy path is always
-/// [`RtcCodec::H264`]; a paired phone negotiates (see
-/// [`crate::webrtc_source`]). VP8/VP9 need the FFmpeg decoder — openh264 is
-/// H.264-only — so they are only negotiated when that backend is in use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RtcCodec {
-    H264,
-    Vp8,
-    Vp9,
-}
-
-impl RtcCodec {
-    pub fn name(self) -> &'static str {
-        match self {
-            RtcCodec::H264 => "H.264",
-            RtcCodec::Vp8 => "VP8",
-            RtcCodec::Vp9 => "VP9",
-        }
-    }
-
-    /// Whether `backend` (as compiled) can decode this codec.
-    pub fn supported(self, backend: Backend) -> bool {
-        match self {
-            RtcCodec::H264 => true,
-            // "ffmpeg" is Backend::Ffmpeg's name, which only exists (and is
-            // only selectable) when the feature is compiled in.
-            RtcCodec::Vp8 | RtcCodec::Vp9 => backend.name() == "ffmpeg",
-        }
-    }
-}
-
 pub enum Decoder {
     Openh264(H264Decoder),
     #[cfg(feature = "ffmpeg")]
@@ -132,35 +101,6 @@ impl Decoder {
         }
     }
 
-    /// A decoder for one WebRTC codec. H.264 honours `backend`; VP8/VP9 are
-    /// FFmpeg-only (see [`RtcCodec::supported`]) and ignore it beyond that
-    /// check.
-    pub fn rtc(codec: RtcCodec, backend: Backend) -> Result<Self> {
-        match codec {
-            RtcCodec::H264 => Self::with_backend(backend),
-            RtcCodec::Vp8 | RtcCodec::Vp9 => {
-                if !codec.supported(backend) {
-                    return Err(Error::Decode(format!(
-                        "{} needs the FFmpeg decoder (build with --features ffmpeg)",
-                        codec.name()
-                    )));
-                }
-                #[cfg(feature = "ffmpeg")]
-                {
-                    let id = match codec {
-                        RtcCodec::Vp8 => ffmpeg_next::codec::Id::VP8,
-                        _ => ffmpeg_next::codec::Id::VP9,
-                    };
-                    Ok(Decoder::Ffmpeg(ffmpeg_backend::FfmpegDecoder::new(id)?))
-                }
-                #[cfg(not(feature = "ffmpeg"))]
-                {
-                    unreachable!("supported() is false without the ffmpeg feature")
-                }
-            }
-        }
-    }
-
     pub fn backend(&self) -> Backend {
         match self {
             Decoder::Openh264(_) => Backend::Openh264,
@@ -169,7 +109,7 @@ impl Decoder {
         }
     }
 
-    /// Feeds one Annex-B packet (as delivered by the scrcpy protocol layer -- config
+    /// Feeds one Annex-B packet (as delivered by the link -- config
     /// packets and slice packets alike) and returns a decoded frame if one was produced.
     /// Not every packet yields a frame (e.g. the initial SPS/PPS config packet doesn't).
     pub fn decode(&mut self, packet: &[u8]) -> Result<Option<YuvFrame>> {
@@ -346,55 +286,6 @@ mod tests {
         assert!(!is_config_only(&idr));
         assert!(!is_config_only(&both));
         assert!(!is_config_only(&[]));
-    }
-
-    /// VP8/VP9 (the WebRTC fallback codecs) must decode through `Decoder::rtc`:
-    /// encode one synthetic frame with libvpx (via FFmpeg) and decode it back.
-    /// Skips when the system FFmpeg lacks the libvpx encoders.
-    #[cfg(feature = "ffmpeg")]
-    #[test]
-    fn vp8_and_vp9_frames_decode() {
-        use super::{Backend, Decoder, RtcCodec};
-        use ffmpeg_next as ffmpeg;
-        ffmpeg::init().unwrap();
-        for (codec, encoder_name) in [(RtcCodec::Vp9, "libvpx-vp9"), (RtcCodec::Vp8, "libvpx")] {
-            let Some(enc_codec) = ffmpeg::codec::encoder::find_by_name(encoder_name) else {
-                continue;
-            };
-            let mut video_enc = ffmpeg::codec::Context::new_with_codec(enc_codec)
-                .encoder()
-                .video()
-                .unwrap();
-            video_enc.set_width(64);
-            video_enc.set_height(48);
-            video_enc.set_format(ffmpeg::format::Pixel::YUV420P);
-            video_enc.set_time_base(ffmpeg::Rational(1, 30));
-            let mut encoder = video_enc.open().unwrap();
-            let mut frame = ffmpeg::frame::Video::new(ffmpeg::format::Pixel::YUV420P, 64, 48);
-            for plane in 0..3 {
-                frame.data_mut(plane).fill(128);
-            }
-            encoder.send_frame(&frame).unwrap();
-            // libvpx buffers; flush so the single frame comes out.
-            let mut packet = ffmpeg::codec::packet::Packet::empty();
-            if encoder.receive_packet(&mut packet).is_err() {
-                encoder.send_eof().unwrap();
-                encoder.receive_packet(&mut packet).unwrap();
-            }
-            let bytes = packet.data().unwrap().to_vec();
-
-            let mut decoder = Decoder::rtc(codec, Backend::Ffmpeg).unwrap();
-            let decoded = decoder
-                .decode(&bytes)
-                .unwrap()
-                .unwrap_or_else(|| panic!("{} produced no frame", codec.name()));
-            assert_eq!(
-                (decoded.width, decoded.height),
-                (64, 48),
-                "{}",
-                codec.name()
-            );
-        }
     }
 
     #[test]

@@ -7,8 +7,6 @@
 #[cfg(target_os = "linux")]
 mod linux;
 mod usb;
-#[cfg(target_os = "linux")]
-mod webrtc_server;
 
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {

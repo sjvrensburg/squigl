@@ -2,8 +2,8 @@
 //! ([`Replay`]), so the pipeline and the front ends run with no phone: in CI, in
 //! demos, and in tests that need real frames.
 //!
-//! The format is squigl's own rather than scrcpy's wire format, which is undocumented
-//! and changes between versions. It is:
+//! The format is squigl's own, apart from any link's wire format, so a recording
+//! outlives a change of link. It is:
 //!
 //! - [`MAGIC`] (8 bytes);
 //! - the frame width and height (`u32` LE each);
@@ -72,7 +72,7 @@ impl<W: Write> Recorder<W> {
 }
 
 /// Plays a recording back: [`run`](Self::run) decodes it into a [`FrameSink`] at the
-/// pace it was recorded, like [`crate::CameraSession::run`] does a live stream.
+/// pace it was recorded, as a session with the phone does a live stream.
 pub struct Replay<R> {
     input: R,
     decoder_backend: Backend,
