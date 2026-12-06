@@ -35,6 +35,12 @@ struct Args {
     #[arg(long, value_name = "HOST[:PORT]", conflicts_with = "serial")]
     connect: Option<String>,
 
+    /// Also write every frame to this v4l2loopback device (e.g. /dev/video10), so the
+    /// same stream is a webcam for other apps while the window is open.
+    #[cfg(target_os = "linux")]
+    #[arg(long, value_name = "/dev/videoN")]
+    device: Option<PathBuf>,
+
     /// Open an image instead of using the phone.
     #[arg(long, value_name = "FILE")]
     open: Option<PathBuf>,
@@ -528,6 +534,9 @@ fn main() -> anyhow::Result<()> {
         },
         // A magnifier wants the most pixels the decoder can take.
         resolution: Resolution::Max,
+        #[cfg(target_os = "linux")]
+        tee_device: args.device,
+        #[cfg(not(target_os = "linux"))]
         tee_device: None,
     };
     let stream_decoder = stream.options.decoder;
