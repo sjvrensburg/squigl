@@ -115,6 +115,17 @@ pub struct Config {
     pub desktop: DesktopConfig,
     #[serde(default)]
     pub speech: SpeechConfig,
+    #[serde(default)]
+    pub phone: PhoneConfig,
+}
+
+/// The `[phone]` section: the phone on USB.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneConfig {
+    /// The camera last picked, by the id the phone gives it; `None` is the back
+    /// camera. (An id another phone lacks falls back to that too.)
+    pub camera: Option<String>,
 }
 
 impl Config {
@@ -168,7 +179,7 @@ impl Config {
              # entry is one choice in the window; the first is selected at startup.\n\
              # [layout] is the block detector, [prompts] what the models are asked,\n\
              # [ui] how readings look, [display] and [magnifier] the magnifier's view,\n\
-             # [desktop] the desktop app, [speech] reading aloud.\n\n{}",
+             # [desktop] the desktop app, [speech] reading aloud, [phone] the phone on USB.\n\n{}",
             toml::to_string_pretty(self).expect("config serialises")
         )
     }
@@ -208,6 +219,7 @@ impl Default for Config {
             magnifier: MagnifierConfig::default(),
             desktop: DesktopConfig::default(),
             speech: SpeechConfig::default(),
+            phone: PhoneConfig::default(),
         }
     }
 }
@@ -363,6 +375,9 @@ mod tests {
             rate: 1.4,
             speak_new: true,
         };
+        cfg.phone = PhoneConfig {
+            camera: Some("2".into()),
+        };
         let parsed: Config = toml::from_str(&cfg.text()).unwrap();
         assert_eq!(parsed, cfg);
     }
@@ -374,5 +389,6 @@ mod tests {
         assert_eq!(parsed.ui.scale, 1.25);
         assert_eq!(parsed.display, DisplayConfig::default());
         assert_eq!(parsed.magnifier, MagnifierConfig::default());
+        assert_eq!(parsed.phone, PhoneConfig::default());
     }
 }

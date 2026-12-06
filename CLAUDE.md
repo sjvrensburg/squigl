@@ -540,7 +540,8 @@ is dropped to the next key frame past 8 MB queued and the camera is given back a
 claims 1080p and encodes 4000x2250). `(cd android && ./gradlew testDebugUnitTest
 lintDebug assembleDebug)`; CI's `android` job does the same.
 Engine: `SourceSpec::Usb` (`stream.rs`, `run_accessory`), camera by id
-(`Shared::use_camera`, `Command::UseCamera`, the slice's `cameras`/`camera`) or
+(`Shared::use_camera`, `Command::UseCamera`, the slice's `cameras`/`camera`; the pick
+is kept in `[phone].camera`) or
 facing, zoom absolute, `Problem::{UsbNoPhone, UsbSwitch, UsbAccess, AppSilent,
 StoppedOnPhone, CameraDenied}`; `StoppedOnPhone` is held until a restart or the cable
 goes. `Shared::attach` (and the desktop's `--dev-fake-usb`, `dev_usb_phone`) puts a

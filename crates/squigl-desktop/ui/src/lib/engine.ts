@@ -122,6 +122,8 @@ export interface Config {
   desktop: DesktopConfig;
   ui: UiConfig;
   speech: SpeechConfig;
+  /** The phone on USB: the camera last picked there, by id. */
+  phone: { camera: string | null };
   [section: string]: unknown;
 }
 
