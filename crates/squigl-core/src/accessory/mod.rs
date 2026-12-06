@@ -246,6 +246,26 @@ impl AccessorySession {
         Ok(Some(session))
     }
 
+    /// Ends the session (the app is told to stop its camera) and gives the link
+    /// back, for another to be [`open`](Self::open)ed on it.
+    pub fn into_link(mut self) -> (Box<dyn LinkReader>, Box<dyn LinkWriter>) {
+        struct Gone;
+        impl LinkReader for Gone {
+            fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>> {
+                Err(Error::AccessoryClosed)
+            }
+        }
+        // The writer may still be held by an `AccessoryControl`: share it.
+        struct Shared(SharedWriter);
+        impl LinkWriter for Shared {
+            fn write(&mut self, bytes: &[u8]) -> Result<()> {
+                self.0.lock().expect("writer lock").write(bytes)
+            }
+        }
+        let reader = std::mem::replace(&mut self.reader, Box::new(Gone));
+        (reader, Box::new(Shared(self.writer.clone())))
+    }
+
     /// Who is at the other end, and its cameras.
     pub fn hello(&self) -> &Hello {
         &self.hello
@@ -571,6 +591,40 @@ mod tests {
             &stop,
         );
         assert!(matches!(result, Err(Error::AccessoryClosed)), "{result:?}");
+    }
+
+    #[test]
+    fn a_second_session_starts_over_on_the_link_the_first_left() {
+        let (reader, writer, phone) = FakePhone::start(FakePhoneOptions::default());
+        let stop = AtomicBool::new(false);
+        let mut first = AccessorySession::open(reader, writer, Backend::default(), &stop)
+            .unwrap()
+            .unwrap();
+        let start = Start {
+            camera: "0".into(),
+            width: 320,
+            height: 240,
+            fps: 30,
+            bitrate: 1_000_000,
+        };
+        first.start(&start, &stop).unwrap().unwrap();
+        // Left mid-stream: video is on its way when the next one opens.
+        std::thread::sleep(Duration::from_millis(100));
+        let (reader, writer) = first.into_link();
+        let mut second = AccessorySession::open(reader, writer, Backend::default(), &stop)
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.hello().cameras.len(), 1);
+        second.start(&start, &stop).unwrap().unwrap();
+        let mut frames = 0;
+        let enough = AtomicBool::new(false);
+        let mut sink = |_: &crate::decode::YuvFrame| -> Result<()> {
+            frames += 1;
+            enough.store(frames >= 3, Ordering::Relaxed);
+            Ok(())
+        };
+        second.run(&mut sink, &enough).unwrap();
+        assert_eq!(phone.starts().len(), 2);
     }
 
     #[test]

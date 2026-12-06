@@ -5,6 +5,9 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use squigl_core::accessory::{
+    usb, wire, AccessoryControl, AccessorySession, LinkReader, LinkWriter,
+};
 use squigl_core::cameras::is_usable_size;
 use squigl_core::convert::rgba_to_i420;
 use squigl_core::decode::YuvFrame;
@@ -65,6 +68,21 @@ pub enum Problem {
     AndroidTooOld,
     /// The file to show or play is not there or cannot be read.
     FileMissing,
+    /// USB: nothing plugged in looks like a phone.
+    UsbNoPhone,
+    /// USB: a phone is there and would not go into accessory mode (on Windows, USB
+    /// debugging is off).
+    UsbSwitch,
+    /// USB: the phone is in accessory mode and this computer may not open it (the
+    /// udev rule on Linux, the driver on Windows).
+    UsbAccess,
+    /// USB: the phone is ready and squigl's app on it does not answer: it is not
+    /// installed, Android is still asking whether to open it, or it was closed.
+    AppSilent,
+    /// The person pressed Stop in the app. Nothing is retried until they say so.
+    StoppedOnPhone,
+    /// The app may not use the phone's camera.
+    CameraDenied,
     /// Something else; the reason says what.
     Other,
 }
@@ -80,6 +98,16 @@ pub fn classify(error: &anyhow::Error) -> Problem {
                 E::DeviceUnauthorized => return Problem::Unauthorized,
                 E::DeviceOffline => return Problem::Offline,
                 E::Recording(_) => return Problem::FileMissing,
+                E::NoUsbPhone => return Problem::UsbNoPhone,
+                E::UsbSwitchRefused(_) => return Problem::UsbSwitch,
+                E::UsbAccess(_) => return Problem::UsbAccess,
+                E::AccessoryTimeout(_) | E::AppNotAnswering => return Problem::AppSilent,
+                E::PhoneRefused { code, .. } => match code.as_str() {
+                    "stopped" => return Problem::StoppedOnPhone,
+                    "camera-in-use" => return Problem::CameraInUse,
+                    "permission" => return Problem::CameraDenied,
+                    _ => {}
+                },
                 _ => {}
             }
         }
@@ -128,6 +156,9 @@ pub enum SourceSpec {
     /// A phone's browser over WebRTC, paired by QR code: the sessions
     /// [`Shared::pair`] hands over, one after another.
     Network,
+    /// The phone over USB as an accessory, with squigl's app on it
+    /// (`squigl_core::accessory`): no ADB, no network.
+    Usb,
 }
 
 /// Which camera controls the current source has; a front end shows only these.
@@ -171,6 +202,7 @@ impl SourceSpec {
             ),
             SourceSpec::TestPattern => "test pattern".to_string(),
             SourceSpec::Network => "paired phone".to_string(),
+            SourceSpec::Usb => "phone on USB".to_string(),
         }
     }
 }
@@ -215,7 +247,21 @@ pub struct Shared {
     /// The streaming paired phone's camera controls (its zoom and torch, which it
     /// reports itself: unlike the ADB phone's, nothing is tracked here).
     remote: Mutex<Option<WebrtcControl>>,
+    /// USB: the cameras the app listed in its hello.
+    usb_cameras: Mutex<Vec<wire::Camera>>,
+    /// USB: the camera asked for by id ([`Shared::use_camera`]); otherwise the one
+    /// facing as the config says.
+    usb_choice: Mutex<Option<String>>,
+    /// USB: the streaming session's controls. Zoom is any ratio in range and the
+    /// app reports where it is, so nothing is walked in steps.
+    accessory: Mutex<Option<AccessoryControl>>,
+    /// USB: a link handed over by [`Shared::attach`] for the worker to take.
+    attached: Mutex<Option<AttachedLink>>,
+    /// Once a link was attached, the worker leaves the real USB alone.
+    attach_only: AtomicBool,
 }
+
+type AttachedLink = (Box<dyn LinkReader>, Box<dyn LinkWriter>);
 
 #[derive(Debug, Clone, Copy)]
 struct ZoomState {
@@ -274,6 +320,15 @@ impl Shared {
     /// What the source can do; for a paired phone, what its camera reported.
     pub fn capabilities(&self) -> Capabilities {
         let source = self.source();
+        if source == SourceSpec::Usb {
+            let camera = self.usb_camera();
+            return Capabilities {
+                zoom: camera.as_ref().is_some_and(|c| c.zoom.is_some()),
+                torch: camera.as_ref().is_some_and(|c| c.torch),
+                // Another camera to switch to.
+                facing: self.usb_cameras.lock().unwrap().len() > 1,
+            };
+        }
         if source != SourceSpec::Network {
             return source.capabilities();
         }
@@ -293,8 +348,68 @@ impl Shared {
         self.remote.lock().unwrap().clone()
     }
 
+    /// The cameras of the phone on USB, as its app listed them; empty until it has.
+    pub fn usb_cameras(&self) -> Vec<wire::Camera> {
+        self.usb_cameras.lock().unwrap().clone()
+    }
+
+    /// The camera of the phone on USB that is (or will be) in use: the one chosen
+    /// by [`use_camera`](Self::use_camera), else the first facing as configured,
+    /// else the first there is. `None` for another source or before the app's hello.
+    pub fn usb_camera(&self) -> Option<wire::Camera> {
+        if self.source() != SourceSpec::Usb {
+            return None;
+        }
+        let lens = match self.facing() {
+            Facing::Back => wire::Lens::Back,
+            Facing::Front => wire::Lens::Front,
+        };
+        let chosen = self.usb_choice.lock().unwrap().clone();
+        let cameras = self.usb_cameras.lock().unwrap();
+        chosen
+            .and_then(|id| cameras.iter().find(|c| c.id == id))
+            .or_else(|| cameras.iter().find(|c| c.lens == lens))
+            .or_else(|| cameras.first())
+            .cloned()
+    }
+
+    /// Switches the phone on USB to the camera with this id (one of
+    /// [`usb_cameras`](Self::usb_cameras)), through a restart.
+    pub fn use_camera(&self, id: &str) {
+        let current = self.usb_camera().map(|c| c.id);
+        *self.usb_choice.lock().unwrap() = Some(id.to_string());
+        if self.source() == SourceSpec::Usb && current.as_deref() != Some(id) {
+            self.restart();
+        }
+    }
+
+    /// Shows the phone at the other end of this link ([`SourceSpec::Usb`]) in place
+    /// of one found on USB: how tests and `--dev-fake-phone` put
+    /// `squigl_core::accessory::testing::FakePhone` there. From then on the worker
+    /// takes only attached links.
+    pub fn attach(&self, reader: Box<dyn LinkReader>, writer: Box<dyn LinkWriter>) {
+        self.attach_only.store(true, Ordering::Relaxed);
+        *self.attached.lock().unwrap() = Some((reader, writer));
+        if self.source() == SourceSpec::Usb {
+            self.restart();
+        } else {
+            self.use_source(SourceSpec::Usb);
+        }
+    }
+
+    /// The controls of the phone on USB, while it is the source and streaming.
+    fn accessory(&self) -> Option<AccessoryControl> {
+        if self.source() != SourceSpec::Usb {
+            return None;
+        }
+        self.accessory.lock().unwrap().clone()
+    }
+
     /// The camera's zoom range, once known.
     pub fn zoom_range(&self) -> Option<(f32, f32)> {
+        if self.source() == SourceSpec::Usb {
+            return self.usb_camera().and_then(|c| c.zoom);
+        }
         match self.remote() {
             Some(remote) => remote.camera().and_then(|c| c.zoom_range),
             None => self.camera().and_then(|c| c.zoom_range),
@@ -347,6 +462,13 @@ impl Shared {
         if let Some(remote) = self.remote() {
             return remote.zoom().unwrap_or(1.0);
         }
+        if self.source() == SourceSpec::Usb {
+            let asked = self.config.lock().unwrap().options.zoom.unwrap_or(1.0);
+            return match self.zoom_range() {
+                Some((min, max)) => asked.clamp(min, max),
+                None => 1.0,
+            };
+        }
         steps_to_zoom(self.zoom.lock().unwrap().target)
     }
 
@@ -354,6 +476,12 @@ impl Shared {
     pub fn zoom_applied(&self) -> f32 {
         if let Some(remote) = self.remote() {
             return remote.camera().map_or(1.0, |c| c.zoom);
+        }
+        if self.source() == SourceSpec::Usb {
+            return self
+                .accessory()
+                .and_then(|a| a.state().zoom)
+                .unwrap_or_else(|| self.zoom());
         }
         steps_to_zoom(self.zoom.lock().unwrap().applied)
     }
@@ -375,6 +503,21 @@ impl Shared {
             }
             return remote.set_zoom(zoom).is_some();
         }
+        if self.source() == SourceSpec::Usb {
+            // Any ratio in range, asked at once and remembered for the next session.
+            let (min, max) = self.zoom_range().unwrap_or((1.0, 1.0));
+            let zoom = zoom.clamp(min, max);
+            if (self.zoom() - zoom).abs() < 0.005 {
+                return false;
+            }
+            self.config.lock().unwrap().options.zoom = Some(zoom);
+            if let Some(control) = self.accessory() {
+                if let Err(e) = control.set_zoom(zoom) {
+                    log::warn!("zoom over the accessory link failed: {e}");
+                }
+            }
+            return true;
+        }
         let target = zoom_to_steps(zoom);
         let mut state = self.zoom.lock().unwrap();
         if state.target == target {
@@ -392,6 +535,9 @@ impl Shared {
     pub fn step_zoom(&self, steps: i32) -> bool {
         if let Some(remote) = self.remote() {
             return self.set_zoom(remote.zoom().unwrap_or(1.0) * ZOOM_STEP.powi(steps));
+        }
+        if self.source() == SourceSpec::Usb {
+            return self.set_zoom(self.zoom() * ZOOM_STEP.powi(steps));
         }
         let target = self.zoom.lock().unwrap().target + steps;
         self.set_zoom(steps_to_zoom(target.max(0)))
@@ -447,6 +593,12 @@ impl Shared {
             return;
         }
         self.config.lock().unwrap().options.torch = on;
+        if let Some(control) = self.accessory() {
+            if let Err(e) = control.set_torch(on) {
+                log::warn!("torch over the accessory link failed: {e}");
+            }
+            return;
+        }
         if let Some(control) = self.control.lock().unwrap().clone() {
             if let Err(e) = control.set_torch(on) {
                 log::warn!("torch over the control channel failed: {e}");
@@ -460,8 +612,10 @@ impl Shared {
         let mut cfg = self.config.lock().unwrap();
         if cfg.options.facing != facing {
             cfg.options.facing = facing;
-            let phone = cfg.source == SourceSpec::Phone;
+            let phone = matches!(cfg.source, SourceSpec::Phone | SourceSpec::Usb);
             drop(cfg);
+            // The camera facing that way, not one picked by id before.
+            self.usb_choice.lock().unwrap().take();
             if phone {
                 self.restart();
             }
@@ -494,6 +648,11 @@ impl Shared {
             zoom_changed: Condvar::new(),
             paired: Mutex::new(None),
             remote: Mutex::new(None),
+            usb_cameras: Mutex::new(Vec::new()),
+            usb_choice: Mutex::new(None),
+            accessory: Mutex::new(None),
+            attached: Mutex::new(None),
+            attach_only: AtomicBool::new(false),
         }
     }
 
@@ -550,6 +709,7 @@ fn run_loop(shared: &Arc<Shared>, wake: &dyn Fn()) {
     const MIN_BACKOFF: Duration = Duration::from_secs(1);
     const MAX_BACKOFF: Duration = Duration::from_secs(10);
     const RESTART_GRACE: Duration = Duration::from_millis(1500);
+    const USB_MAX_BACKOFF: Duration = Duration::from_secs(2);
 
     let mut backoff = MIN_BACKOFF;
     let mut tee: Option<Tee> = None;
@@ -585,6 +745,30 @@ fn run_loop(shared: &Arc<Shared>, wake: &dyn Fn()) {
             Ok(()) => ("stream ended".to_string(), None),
             Err(e) => (format!("{e:#}"), Some(classify(&e))),
         };
+        if problem == Some(Problem::StoppedOnPhone) {
+            // Their word stands until they give another: a restart ("try now"), or
+            // the cable out (and, in time, back in).
+            log::info!("{reason}; waiting to be asked again");
+            shared.set_status(Status::Waiting {
+                reason,
+                retry_at: Instant::now(),
+                problem,
+            });
+            wake();
+            let real = !shared.attach_only.load(Ordering::Relaxed);
+            let mut checked = Instant::now();
+            while !shared.stop.load(Ordering::Relaxed) && !shared.restart.load(Ordering::Relaxed) {
+                if real && checked.elapsed() > Duration::from_secs(1) {
+                    checked = Instant::now();
+                    if !usb::accessory_present() {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            backoff = MIN_BACKOFF;
+            continue;
+        }
         log::warn!("{reason}; reconnecting in {backoff:?}");
         shared.set_status(Status::Waiting {
             reason,
@@ -595,7 +779,13 @@ fn run_loop(shared: &Arc<Shared>, wake: &dyn Fn()) {
         sleep_unless(backoff, || {
             shared.stop.load(Ordering::Relaxed) || shared.restart.load(Ordering::Relaxed)
         });
-        backoff = (backoff * 2).min(MAX_BACKOFF);
+        // A phone being plugged in should be noticed soon, and looking is cheap.
+        let longest = if config.source == SourceSpec::Usb {
+            USB_MAX_BACKOFF
+        } else {
+            MAX_BACKOFF
+        };
+        backoff = (backoff * 2).min(longest);
     }
     shared.set_status(Status::Stopped);
     wake();
@@ -652,6 +842,7 @@ fn run_session(
             )
         }
         SourceSpec::Network => run_paired(shared, config, session_stop, tee, wake),
+        SourceSpec::Usb => run_accessory(shared, config, session_stop, tee, wake),
     };
     // Only a session that delivered frames resets the backoff; one that fails right
     // after the handshake must keep backing off.
@@ -811,6 +1002,151 @@ fn run_paired(
         shared.set_status(Status::Connecting);
         wake();
     }
+}
+
+/// The size to ask a camera of the phone on USB for: the one configured if it has
+/// it (the app answers any other with its nearest), the largest the decoder takes
+/// for "max", and 1920x1080 or the nearest below when nothing was said.
+fn usb_size(
+    camera: &wire::Camera,
+    resolution: Resolution,
+    decoder: squigl_core::decode::Backend,
+) -> Result<(u32, u32)> {
+    let fits = |&&(w, h): &&(u32, u32)| decoder.fits(w, h);
+    let area = |&(w, h): &(u32, u32)| u64::from(w) * u64::from(h);
+    let size = match resolution {
+        Resolution::Fixed(w, h) => Some((w, h)),
+        Resolution::Max => camera
+            .sizes
+            .iter()
+            .filter(fits)
+            .max_by_key(|s| area(s))
+            .copied(),
+        Resolution::PhoneDefault => camera
+            .sizes
+            .iter()
+            .filter(fits)
+            .filter(|s| area(s) <= 1920 * 1080)
+            .max_by_key(|s| area(s))
+            .or_else(|| camera.sizes.iter().filter(fits).min_by_key(|s| area(s)))
+            .copied(),
+    };
+    size.ok_or_else(|| {
+        anyhow::anyhow!(
+            "camera {} offers no size the {} decoder can handle",
+            camera.id,
+            decoder.name()
+        )
+    })
+}
+
+/// A session with the phone on USB: put it into accessory mode (or take the link
+/// [`Shared::attach`] handed over), hear what cameras its app has, start one and
+/// stream.
+fn run_accessory(
+    shared: &Shared,
+    config: &StreamConfig,
+    session_stop: &AtomicBool,
+    tee: &mut Option<Tee>,
+    wake: &dyn Fn(),
+) -> Result<()> {
+    let ended = || shared.stop.load(Ordering::Relaxed) || shared.restart.load(Ordering::Relaxed);
+    // Until frames flow, nothing else would pass a stop or a restart on.
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                if ended() {
+                    session_stop.store(true, Ordering::Relaxed);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let result = accessory_session(shared, config, session_stop, tee, wake);
+        done.store(true, Ordering::Relaxed);
+        shared.accessory.lock().unwrap().take();
+        result
+    })
+}
+
+fn accessory_session(
+    shared: &Shared,
+    config: &StreamConfig,
+    session_stop: &AtomicBool,
+    tee: &mut Option<Tee>,
+    wake: &dyn Fn(),
+) -> Result<()> {
+    let decoder = config.options.decoder;
+    let session = if shared.attach_only.load(Ordering::Relaxed) {
+        let link = loop {
+            if let Some(link) = shared.attached.lock().unwrap().take() {
+                break link;
+            }
+            if session_stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        AccessorySession::open(link.0, link.1, decoder, session_stop)
+    } else {
+        AccessorySession::connect_usb(decoder, session_stop)
+    };
+    let Some(mut session) = session.context("connecting to the phone over USB")? else {
+        return Ok(());
+    };
+    *shared.usb_cameras.lock().unwrap() = session.hello().cameras.clone();
+    let camera = shared
+        .usb_camera()
+        .ok_or_else(|| anyhow::anyhow!("the phone's app lists no camera"))?;
+    let (width, height) = usb_size(&camera, config.resolution, decoder)?;
+    let start = wire::Start {
+        camera: camera.id.clone(),
+        width,
+        height,
+        fps: config.options.max_fps.unwrap_or(30),
+        bitrate: config.options.bitrate_bps.unwrap_or(8_000_000),
+    };
+    let Some(meta) = session
+        .start(&start, session_stop)
+        .context("starting the phone's camera")?
+    else {
+        return Ok(());
+    };
+    let (w, h) = (meta.width, meta.height);
+    log::info!("streaming {w}x{h} from camera {} over USB", camera.id);
+    // The camera starts at 1x with the torch off: bring it to where it was left
+    // (as it stands now, not when this session was set off).
+    let control = session.control();
+    let (zoom, torch) = {
+        let cfg = shared.config.lock().unwrap();
+        (cfg.options.zoom, cfg.options.torch)
+    };
+    if let (Some(zoom), Some(_)) = (zoom, camera.zoom) {
+        control.set_zoom(zoom).context("setting the zoom")?;
+    }
+    if torch && camera.torch {
+        control.set_torch(true).context("turning the torch on")?;
+    }
+    *shared.accessory.lock().unwrap() = Some(control);
+
+    if let Some(path) = &config.tee_device {
+        open_tee(tee, path, w, h)?;
+    }
+    shared.set_status(Status::Streaming {
+        width: w,
+        height: h,
+    });
+    wake();
+    let mut sink = |frame: &YuvFrame| deliver(shared, tee, session_stop, wake, frame);
+    session.run(&mut sink, session_stop).context("streaming")?;
+    // Ended by a stop or a restart, the link still good. The USB one is found
+    // again; an attached one has to be kept for the next session.
+    if shared.attach_only.load(Ordering::Relaxed) {
+        shared.accessory.lock().unwrap().take();
+        let link = session.into_link();
+        shared.attached.lock().unwrap().get_or_insert(link);
+    }
+    Ok(())
 }
 
 /// A still image as a frame: turned upright by its EXIF orientation (a phone photo
@@ -1081,6 +1417,31 @@ mod tests {
             )),
             Problem::CameraInUse
         );
+        // The phone on USB.
+        assert_eq!(classify(&wrapped(E::NoUsbPhone)), Problem::UsbNoPhone);
+        assert_eq!(
+            classify(&wrapped(E::UsbSwitchRefused("04e8:6860 Galaxy".into()))),
+            Problem::UsbSwitch
+        );
+        assert_eq!(
+            classify(&wrapped(E::UsbAccess("permission denied".into()))),
+            Problem::UsbAccess
+        );
+        assert_eq!(
+            classify(&wrapped(E::AccessoryTimeout(Duration::from_secs(30)))),
+            Problem::AppSilent
+        );
+        assert_eq!(classify(&wrapped(E::AppNotAnswering)), Problem::AppSilent);
+        let refused = |code: &str| {
+            wrapped(E::PhoneRefused {
+                code: code.into(),
+                message: "in words".into(),
+            })
+        };
+        assert_eq!(classify(&refused("stopped")), Problem::StoppedOnPhone);
+        assert_eq!(classify(&refused("camera-in-use")), Problem::CameraInUse);
+        assert_eq!(classify(&refused("permission")), Problem::CameraDenied);
+        assert_eq!(classify(&refused("encoder")), Problem::Other);
         let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
         assert_eq!(
             classify(&anyhow::Error::from(missing).context("opening scan.png")),
@@ -1276,5 +1637,143 @@ mod tests {
         };
         assert!(reason.contains("scan.png"), "{reason}");
         assert_eq!(problem, Some(Problem::FileMissing));
+    }
+
+    use squigl_core::accessory::testing::{FakePhone, FakePhoneOptions};
+
+    fn attach(w: &Worker, options: FakePhoneOptions) -> FakePhone {
+        let (reader, writer, phone) = FakePhone::start(options);
+        w.shared.attach(reader, writer);
+        phone
+    }
+
+    #[test]
+    fn a_phone_on_usb_streams_with_its_cameras_zoom_and_torch() {
+        let w = worker(SourceSpec::TestPattern);
+        let phone = attach(
+            &w,
+            FakePhoneOptions {
+                sizes: vec![(640, 480), (320, 240)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(w.shared.source(), SourceSpec::Usb);
+        wait_for(|| matches!(w.shared.status(), Status::Streaming { width: 640, .. }));
+        // Nothing configured is 1080p or the nearest below: here, the largest.
+        assert!(
+            matches!(
+                w.shared.status(),
+                Status::Streaming {
+                    width: 640,
+                    height: 480
+                }
+            ),
+            "{:?}",
+            w.shared.status()
+        );
+        wait_for(|| w.shared.latest().is_some_and(|f| f.width == 640));
+        assert_eq!(w.shared.latest().unwrap().width, 640);
+        assert_eq!(
+            w.shared.capabilities(),
+            Capabilities {
+                zoom: true,
+                torch: true,
+                facing: false
+            }
+        );
+        assert_eq!(w.shared.zoom_range(), Some((1.0, 8.0)));
+        assert_eq!(w.shared.usb_cameras().len(), 1);
+
+        // Any ratio, at once, and the phone says where it is.
+        assert!(w.shared.set_zoom(2.5));
+        assert!(!w.shared.set_zoom(2.5));
+        wait_for(|| phone.camera().0 == 2.5 && w.shared.zoom_applied() == 2.5);
+        assert_eq!((phone.camera().0, w.shared.zoom_applied()), (2.5, 2.5));
+        assert!(w.shared.set_zoom(100.0));
+        assert_eq!(w.shared.zoom(), 8.0);
+        w.shared.set_torch(true);
+        wait_for(|| phone.camera().1);
+        assert!(phone.camera().1 && w.shared.torch());
+
+        // A restart brings the camera back to where it was left.
+        w.shared.restart();
+        wait_for(|| phone.starts().len() == 2 && phone.camera() == (8.0, true));
+        assert_eq!(phone.starts().len(), 2);
+        assert_eq!(phone.camera(), (8.0, true));
+    }
+
+    #[test]
+    fn the_configured_size_is_asked_of_the_phone_on_usb() {
+        let w = Worker::start(
+            StreamConfig {
+                source: SourceSpec::TestPattern,
+                options: ConnectOptions::default(),
+                resolution: Resolution::Fixed(320, 240),
+                tee_device: None,
+            },
+            || {},
+        );
+        let phone = attach(
+            &w,
+            FakePhoneOptions {
+                sizes: vec![(640, 480), (320, 240)],
+                ..Default::default()
+            },
+        );
+        wait_for(|| matches!(w.shared.status(), Status::Streaming { .. }));
+        assert!(matches!(
+            w.shared.status(),
+            Status::Streaming {
+                width: 320,
+                height: 240
+            }
+        ));
+        let start = phone.starts().remove(0);
+        assert_eq!(
+            (start.camera.as_str(), start.fps, start.bitrate),
+            ("0", 30, 8_000_000)
+        );
+    }
+
+    #[test]
+    fn a_stop_on_the_phone_is_not_retried_until_asked() {
+        let w = worker(SourceSpec::TestPattern);
+        let phone = attach(
+            &w,
+            FakePhoneOptions {
+                refuse: Some("stopped"),
+                ..Default::default()
+            },
+        );
+        let stopped = |w: &Worker| {
+            matches!(
+                w.shared.status(),
+                Status::Waiting {
+                    problem: Some(Problem::StoppedOnPhone),
+                    ..
+                }
+            )
+        };
+        wait_for(|| stopped(&w));
+        assert!(stopped(&w), "{:?}", w.shared.status());
+        let changes = w.shared.status_changes();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(w.shared.status_changes(), changes, "it was left alone");
+        assert_eq!(phone.starts().len(), 1);
+        // Asked again, with a phone that agrees.
+        drop(phone);
+        let _phone = attach(&w, FakePhoneOptions::default());
+        wait_for(|| matches!(w.shared.status(), Status::Streaming { .. }));
+        assert!(matches!(w.shared.status(), Status::Streaming { .. }));
+    }
+
+    #[test]
+    fn a_phone_on_usb_whose_app_says_nothing_is_a_problem_with_a_name() {
+        let error = Err::<(), _>(squigl_core::Error::AccessoryTimeout(Duration::from_secs(
+            30,
+        )))
+        .context("connecting to the phone over USB")
+        .unwrap_err();
+        assert_eq!(classify(&error), Problem::AppSilent);
     }
 }

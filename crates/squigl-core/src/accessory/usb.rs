@@ -200,6 +200,11 @@ fn switch_to_accessory(phone: &DeviceInfo) -> Result<bool> {
     Ok(false)
 }
 
+/// Whether a phone in accessory mode is plugged in.
+pub fn accessory_present() -> bool {
+    devices().is_ok_and(|all| all.iter().any(is_accessory))
+}
+
 /// Takes a phone out of accessory mode with a USB reset, for when the link is up
 /// and nobody answers on it: the app was closed or replaced while the phone stayed
 /// an accessory, and Android starts the app only when an accessory *appears*
