@@ -4,9 +4,14 @@
 ADB and no network, by putting the phone into accessory mode (AOA) and talking to a
 companion app, on Linux and on Windows?
 
-**Status (2026-12-06).** Linux works, on the one phone there is (results below). The
-Windows probe is written and waits for its one run in the test VM. The desk research
-is from documentation and other projects' reports, not from hardware.
+**Status (2026-12-06).** It works on Linux with no driver, and on Windows 11 with
+USB debugging on and one WinUSB driver package for the accessory ids. One phone, one
+run on each. The desk research further down is from documentation and other projects'
+reports; where the runs bear on it, they agree.
+
+**Answer.** Go on Linux. On Windows a conditional go: squigl's installer has to carry a
+signed driver package for `18D1:2D00`/`2D01`, and the phone needs USB debugging on (or
+its own driver replaced, per model). That is a decision for the project, not the spike.
 
 ## Results on Linux
 
@@ -98,6 +103,40 @@ installed. `probe.ps1` then, logging what Windows shows for the phone at each st
 What it does not try: a phone with USB debugging off. There the phone's own MTP driver
 would have to be replaced, per model, and scrcpy's users already show that this works
 and what it costs.
+
+## Results on Windows
+
+Windows 11 Enterprise (build 26300, Secure Boot on) in a KVM guest, the same phone
+passed through, USB debugging on. The whole log is `windows/s9-probe.log`.
+
+- **Before the switch** Windows binds the phone by itself: MTP to interface 0, a serial
+  port to 1 and 2, and **WinUSB to the ADB interface** (Android's own Microsoft OS
+  descriptor asks for it). No driver was installed by anyone.
+- **The switch works with those drivers**: requests 51, 52 and 53 sent through the ADB
+  interface's WinUSB handle reach the device (AOA version 2), and Windows sees
+  `18D1:2D01` a second later.
+- **After the switch** the accessory interface (`USB\VID_18D1&PID_2D01&MI_00`) has no
+  driver ("failed install"); the ADB interface beside it has WinUSB again. No stream.
+- **With a WinUSB package for the accessory ids** (an INF that includes the inbox
+  `winusb.inf`, a catalog from `New-FileCatalog`, signed with a certificate made on the
+  spot and put in the machine's Root and TrustedPublisher stores; `pnputil /add-driver
+  /install`, as admin) the interface binds at once and the stream runs: 30.2 fps, gaps
+  median 33.5, 95% 39.4, max 43.8 ms, ping median 0.6 ms. Secure Boot does not mind: no
+  new kernel code is involved.
+- The package and certificate came out again cleanly (`probe.ps1 -Remove`).
+
+What this leaves for a product on Windows:
+
+1. A driver package for the accessory ids in the installer. The ids are Google's and
+   the same for every phone, so it is one package. Signed properly (an EV certificate
+   and Microsoft's attestation) it installs without a trust question; signed with our
+   own certificate the installer must add that certificate to the machine's trust
+   stores, as admin, which is what Zadig does and what some people will rightly refuse.
+2. USB debugging on the phone, for the switch. Without it nothing on the phone has
+   WinUSB, and the MTP driver would have to be replaced per phone model. So on Windows
+   AOA removes the `adb` program and the network path, but not Developer options.
+3. Not tested: `18D1:2D00` (debugging off after the switch, which cannot happen by
+   route 2 anyway), other phones, Windows 10, a real machine instead of a guest.
 
 ## Desk research: what to expect
 
