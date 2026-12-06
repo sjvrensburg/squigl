@@ -673,11 +673,17 @@ describe("reading", () => {
         `const c = document.querySelector(".crop canvas");
          return [...c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data];`,
       );
-    // Inside the yellow bar (the first of eight across 640).
+    // Inside one bar (eight across 640; which colour depends on the frame, since
+    // the bars move): the box's middle is the picture's pixel there.
     await invoke({ type: "set-selection", selection: { x: 10, y: 100, w: 60, h: 40 } });
     await until(async () => (await note()) === "60 by 40 pixels", "the box in the pane");
-    const [r, g, b] = await middle();
-    assert.ok(r > 150 && g > 150 && b < 100, `yellow as the camera has it, got ${[r, g, b]}`);
+    await until(async () => {
+      const [want] = await s.execute(
+        `return window.__TAURI_INTERNALS__.invoke("dev_reference", { points: [[40, 120]] });`,
+      );
+      const got = await middle();
+      return want !== null && want.every((v, i) => Math.abs(v - got[i]) <= 6);
+    }, "the box's middle as the camera has it");
 
     // The ink alone: the same pixel in grey.
     await s.execute(
