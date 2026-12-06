@@ -478,7 +478,7 @@ impl Rectifier {
 
     /// The state for a front end; `rotation` turns the corners into view space.
     pub fn slice(&self, rotation: Rotation) -> RectifySlice {
-        let estimator = self.inner.estimator();
+        let model_ready = self.inner.estimator().map(|e| e.ready());
         let state = self.inner.state.lock().unwrap();
         let corners = match (state.corners, state.size) {
             (Some(c), Some(size)) => Some(corners_to_view(c, rotation, size)),
@@ -488,7 +488,6 @@ impl Rectifier {
             (Some(c), Some(size)) => Some(upright(c.map(|p| point_to_view(p, rotation, size)))),
             _ => None,
         };
-        let model_ready = estimator.as_ref().map(|e| e.ready());
         let rectify_state = if !state.enabled {
             RectifyState::Off
         } else if state.editing {

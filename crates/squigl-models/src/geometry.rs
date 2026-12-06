@@ -124,7 +124,9 @@ impl GeometryEstimator for GeometryService {
     }
 
     fn ready(&self) -> bool {
-        matches!(&*self.life.state.lock().unwrap(), State::Ready(_))
+        // By the phase, not the model's own lock: an estimate holds that for as
+        // long as it runs, and this is asked from the engine's thread.
+        matches!(self.life.phase.get(), ModelPhase::Ready { .. })
     }
 
     fn prepare(&self) {
