@@ -24,6 +24,14 @@ function Say([string]$text) {
     Add-Content -Path $Log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $text" -Encoding UTF8
 }
 
+# Started from PowerShell 7 (a terminal, a build step), this Windows PowerShell
+# inherits a module path that hides its own modules: no Cert: drive, no certificate
+# cmdlets. Its own path, then, and the two modules by name.
+$env:PSModulePath = "$PSHOME\Modules;$env:ProgramFiles\WindowsPowerShell\Modules"
+foreach ($module in 'Microsoft.PowerShell.Security', 'PKI') {
+    try { Import-Module $module -ErrorAction Stop } catch { Say "module ${module}: $_" }
+}
+
 # Runs a program, logs what it prints, returns its exit code.
 function Run([string]$file, [string[]]$arguments) {
     Say "> $file $($arguments -join ' ')"
