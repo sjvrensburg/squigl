@@ -49,7 +49,7 @@ There is no Windows PC or Mac. The exit criteria below are graded to match:
 
 - **Linux** is tested on real hardware on both boxes, for function and for performance.
 - **Windows** is built and tested by GitHub's `windows-latest` runners. A Windows 11 VM on the Fedora box (KVM, with the phone passed through over USB and the VM on the LAN) checks function: adb drivers, firewall prompts, installers, Windows Magnifier, voices. It cannot measure performance, because a Windows guest gets no GPU acceleration under KVM.
-- **macOS** is built and tested by GitHub's `macos-14` runners only. Apple's licence allows macOS VMs only on Apple hardware.
+- **macOS** is built and tested by GitHub's `macos-15` runners (`macos-14` until GitHub retired that image) only. Apple's licence allows macOS VMs only on Apple hardware.
 - **Where a criterion needs real Windows or macOS hardware** (frame rates, the GPU provider, macOS Zoom, clean-machine installs), it is marked *(tester)*. It is met when someone with that machine runs it, and does not block the phase.
 
 ---
