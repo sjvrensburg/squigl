@@ -1,0 +1,104 @@
+
+=== System  [21:09:07.128]
+Microsoft Windows 11 Enterprise Evaluation build 26300, PowerShell 5.1.26100.9444, as nt authority\system
+Secure Boot: True
+exe: C:\s9\s9-aoa-host.exe (493056 bytes)
+
+=== Devices before the switch  [21:09:07.457]
+USB\VID_18D1&PID_2D00\SERIAL
+    name: SAMSUNG_Android   class:    status: Error   problem: CM_PROB_FAILED_INSTALL   service: 
+    HardwareIds: USB\VID_18D1&PID_2D00&REV_0400 | USB\VID_18D1&PID_2D00
+    CompatibleIds: USB\COMPAT_VID_18D1&Class_FF&SubClass_FF&Prot_00 | USB\COMPAT_VID_18D1&Class_FF&SubClass_FF | USB\COMPAT_VID_18D1&Class_FF | USB\Class_FF&SubClass_FF&Prot_00 | USB\Class_FF&SubClass_FF | USB\Class_FF
+    Parent: USB\ROOT_HUB30\5&3aaf5c87&0&0
+
+=== What nusb sees  [21:09:08.045]
+> C:\s9\s9-aoa-host.exe list
+  0627:0001 ? QEMU USB Tablet [0:03/00/00] driver=HidUsb id=USB\VID_0627&PID_0001\28754-0000:00:02.2:00.0-1 
+  (exit code 0)
+
+=== Devices after the switch  [21:09:25.540]
+USB\VID_18D1&PID_2D00\SERIAL
+    name: SAMSUNG_Android   class:    status: Error   problem: CM_PROB_FAILED_INSTALL   service: 
+    HardwareIds: USB\VID_18D1&PID_2D00&REV_0400 | USB\VID_18D1&PID_2D00
+    CompatibleIds: USB\COMPAT_VID_18D1&Class_FF&SubClass_FF&Prot_00 | USB\COMPAT_VID_18D1&Class_FF&SubClass_FF | USB\COMPAT_VID_18D1&Class_FF | USB\Class_FF&SubClass_FF&Prot_00 | USB\Class_FF&SubClass_FF | USB\Class_FF
+    Parent: USB\ROOT_HUB30\5&3aaf5c87&0&0
+
+=== Stream with the drivers Windows has  [21:09:25.881]
+> C:\s9\s9-aoa-host.exe run --seconds 6
+  Error: no phone found (try `list`, then --device VID:PID)
+  (exit code 1)
+
+=== Installing a self-signed WinUSB package for 18D1:2D00 / 2D01  [21:09:25.903]
+certificate D5E2E3D0B05564E69C1353B98C65A6065A17268B
+catalog version 2: signature Valid Signature verified.
+> pnputil.exe /add-driver C:\s9\driver\squigl-aoa.inf /install
+  Microsoft PnP Utility
+  
+  Adding driver package:  squigl-aoa.inf
+  Driver package added successfully.
+  Published Name:         oem22.inf
+  Driver package installed on device: USB\VID_18D1&PID_2D01&MI_00\7&10b12282&0&0000
+  Driver package installed on device: USB\VID_18D1&PID_2D00\SERIAL
+  
+  Total driver packages:  1
+  Added driver packages:  1
+  (exit code 0)
+> pnputil.exe /scan-devices
+  Microsoft PnP Utility
+  
+  Scanning for device hardware changes.
+  Scan complete.
+  
+  (exit code 0)
+
+=== Devices after the driver install  [21:09:32.542]
+USB\VID_04E8&PID_6860\SERIAL
+    name: SM-A307FN   class: WPD   status: OK   problem: CM_PROB_NONE   service: WUDFWpdMtp
+    HardwareIds: USB\VID_04E8&PID_6860&REV_0400 | USB\VID_04E8&PID_6860
+    CompatibleIds: USB\MS_COMP_MTP | USB\COMPAT_VID_04E8&Class_FF&SubClass_FF&Prot_00 | USB\COMPAT_VID_04E8&Class_FF&SubClass_FF | USB\COMPAT_VID_04E8&Class_FF | USB\Class_FF&SubClass_FF&Prot_00 | USB\Class_FF&SubClass_FF | USB\Class_FF
+    DriverInfPath: wpdmtp.inf
+    DriverProvider: Microsoft
+    Parent: USB\ROOT_HUB30\5&3aaf5c87&0&0
+
+=== Stream with the self-signed WinUSB package  [21:09:32.897]
+> C:\s9\s9-aoa-host.exe run --seconds 6
+  switching 04e8:6860 ? SAMSUNG_Android [0:ff/ff/00] driver=WUDFWpdMtp id=USB\VID_04E8&PID_6860\SERIAL
+  opened the device
+  interface 0: not claimed: incompatible driver is installed for this device
+  Error: no route to the phone took the accessory requests
+  (exit code 1)
+
+=== Verdict  [21:09:32.958]
+the phone was already in accessory mode: the switch was not tested
+STREAM: not without a driver
+STREAM: failed even with the self-signed WinUSB package
+DONE
+
+=== Removing the spike driver and certificate  [21:09:34.168]
+> pnputil.exe /delete-driver oem22.inf /uninstall /force
+  Microsoft PnP Utility
+  
+  Ignoring /force when used with /uninstall to delete driver package.
+  Driver package uninstalled.
+  Driver package deleted successfully.
+  (exit code 0)
+removing D5E2E3D0B05564E69C1353B98C65A6065A17268B from My
+removing D5E2E3D0B05564E69C1353B98C65A6065A17268B from Root
+removing D5E2E3D0B05564E69C1353B98C65A6065A17268B from TrustedPublisher
+> pnputil.exe /scan-devices
+  Microsoft PnP Utility
+  
+  Scanning for device hardware changes.
+  Scan complete.
+  
+  (exit code 0)
+
+=== Devices after removing  [21:09:34.701]
+USB\VID_04E8&PID_6860\SERIAL
+    name: SM-A307FN   class: WPD   status: OK   problem: CM_PROB_NONE   service: WUDFWpdMtp
+    HardwareIds: USB\VID_04E8&PID_6860&REV_0400 | USB\VID_04E8&PID_6860
+    CompatibleIds: USB\MS_COMP_MTP | USB\COMPAT_VID_04E8&Class_FF&SubClass_FF&Prot_00 | USB\COMPAT_VID_04E8&Class_FF&SubClass_FF | USB\COMPAT_VID_04E8&Class_FF | USB\Class_FF&SubClass_FF&Prot_00 | USB\Class_FF&SubClass_FF | USB\Class_FF
+    DriverInfPath: wpdmtp.inf
+    DriverProvider: Microsoft
+    Parent: USB\ROOT_HUB30\5&3aaf5c87&0&0
+REMOVED

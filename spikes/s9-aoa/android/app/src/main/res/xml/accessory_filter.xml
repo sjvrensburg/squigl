@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The strings the host sends with AOA request 52; Android starts the activity
+     for an accessory that matches. -->
+<resources>
+    <usb-accessory manufacturer="squigl" model="squigl-spike" version="1" />
+</resources>
