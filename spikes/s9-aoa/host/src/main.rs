@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! s9-aoa-host list
+//! s9-aoa-host switch [--device VID:PID]      every way to send the AOA requests, each reported
 //! s9-aoa-host run [--device VID:PID] [--size 1920x1080] [--fps 30] [--bitrate 8]
 //!                 [--seconds 20] [--out capture.sqrec]
 //! ```
@@ -46,8 +47,9 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("list") => list(),
+        Some("switch") => switch(&Options::parse(&args[1..])?),
         Some("run") => run(&Options::parse(&args[1..])?),
-        _ => bail!("usage: s9-aoa-host list | run [--device VID:PID] [--size WxH] [--fps N] [--bitrate MBIT] [--seconds N] [--out FILE]"),
+        _ => bail!("usage: s9-aoa-host list | switch [--device VID:PID] | run [--device VID:PID] [--size WxH] [--fps N] [--bitrate MBIT] [--seconds N] [--out FILE]"),
     }
 }
 
@@ -122,13 +124,30 @@ fn describe(d: &DeviceInfo) -> String {
         })
         .collect();
     format!(
-        "{:04x}:{:04x} {} {} [{}]",
+        "{:04x}:{:04x} {} {} [{}]{}",
         d.vendor_id(),
         d.product_id(),
         d.manufacturer_string().unwrap_or("?"),
         d.product_string().unwrap_or("?"),
-        interfaces.join(" ")
+        interfaces.join(" "),
+        driver(d)
     )
+}
+
+/// The driver Windows bound to the device (`usbccgp` for a composite one, whose
+/// interfaces have their own; `WUDFWpdMtp`/`WinUSB`/none otherwise).
+#[cfg(windows)]
+fn driver(d: &DeviceInfo) -> String {
+    format!(
+        " driver={} id={}",
+        d.driver().unwrap_or("none"),
+        d.instance_id().to_string_lossy()
+    )
+}
+
+#[cfg(not(windows))]
+fn driver(_: &DeviceInfo) -> String {
+    String::new()
 }
 
 fn list() -> Result<()> {
@@ -149,68 +168,125 @@ fn find(pick: impl Fn(&DeviceInfo) -> bool) -> Result<Option<DeviceInfo>> {
     Ok(nusb::list_devices().wait()?.find(|d| pick(d)))
 }
 
-/// Requests 51, 52 x6, 53 to the phone in its everyday mode.
+/// One way of getting control requests to the phone: the device itself, or an
+/// interface of it (all Windows offers, and only where WinUSB is the driver).
+enum Route {
+    #[cfg(not(windows))]
+    Device(nusb::Device),
+    Interface(nusb::Interface),
+}
+
+impl Route {
+    fn read(&self, request: u8, length: u16) -> Result<Vec<u8>> {
+        let data = ControlIn {
+            control_type: ControlType::Vendor,
+            recipient: Recipient::Device,
+            request,
+            value: 0,
+            index: 0,
+            length,
+        };
+        Ok(match self {
+            #[cfg(not(windows))]
+            Route::Device(d) => d.control_in(data, CONTROL_TIMEOUT).wait()?,
+            Route::Interface(i) => i.control_in(data, CONTROL_TIMEOUT).wait()?,
+        })
+    }
+
+    fn write(&self, request: u8, index: u16, data: &[u8]) -> Result<()> {
+        let data = ControlOut {
+            control_type: ControlType::Vendor,
+            recipient: Recipient::Device,
+            request,
+            value: 0,
+            index,
+            data,
+        };
+        match self {
+            #[cfg(not(windows))]
+            Route::Device(d) => d.control_out(data, CONTROL_TIMEOUT).wait()?,
+            Route::Interface(i) => i.control_out(data, CONTROL_TIMEOUT).wait()?,
+        }
+        Ok(())
+    }
+
+    /// Requests 51, 52 x6, 53.
+    fn switch(&self) -> Result<()> {
+        let version = self
+            .read(GET_PROTOCOL, 2)
+            .context("request 51 (get protocol): not an Android device, or it refused")?;
+        let version = u16::from_le_bytes([
+            *version.first().context("empty protocol reply")?,
+            *version.get(1).unwrap_or(&0),
+        ]);
+        println!("AOA protocol version {version}");
+        if version == 0 {
+            bail!("the device does not support accessory mode");
+        }
+        for (index, text) in STRINGS.iter().enumerate() {
+            let mut data = text.as_bytes().to_vec();
+            data.push(0);
+            self.write(SEND_STRING, index as u16, &data)
+                .with_context(|| format!("request 52 (string {index})"))?;
+        }
+        self.write(START, 0, &[]).context("request 53 (start)")
+    }
+}
+
+/// Tries every route to the phone in its everyday mode, saying how each went, until
+/// one switches it.
 fn switch_to_accessory(phone: &DeviceInfo) -> Result<()> {
     println!("switching {}", describe(phone));
     let device = phone
         .open()
         .wait()
         .context("opening the phone (permissions? see the README's udev note)")?;
-    let version = device
-        .control_in(
-            ControlIn {
-                control_type: ControlType::Vendor,
-                recipient: Recipient::Device,
-                request: GET_PROTOCOL,
-                value: 0,
-                index: 0,
-                length: 2,
-            },
-            CONTROL_TIMEOUT,
-        )
-        .wait()
-        .context("request 51 (get protocol): not an Android device, or it refused")?;
-    let version = u16::from_le_bytes([
-        *version.first().context("empty protocol reply")?,
-        *version.get(1).unwrap_or(&0),
-    ]);
-    println!("AOA protocol version {version}");
-    if version == 0 {
-        bail!("the device does not support accessory mode");
+    println!("opened the device");
+    // S9_INTERFACES_ONLY=1 takes the way Windows has to, on any system.
+    #[cfg(not(windows))]
+    if std::env::var_os("S9_INTERFACES_ONLY").is_none() {
+        match Route::Device(device.clone()).switch() {
+            Ok(()) => {
+                println!("switched through the device itself");
+                return Ok(());
+            }
+            Err(e) => println!("through the device itself: {e:#}"),
+        }
     }
-    for (index, text) in STRINGS.iter().enumerate() {
-        let mut data = text.as_bytes().to_vec();
-        data.push(0);
-        device
-            .control_out(
-                ControlOut {
-                    control_type: ControlType::Vendor,
-                    recipient: Recipient::Device,
-                    request: SEND_STRING,
-                    value: 0,
-                    index: index as u16,
-                    data: &data,
-                },
-                CONTROL_TIMEOUT,
-            )
-            .wait()
-            .with_context(|| format!("request 52 (string {index})"))?;
+    for number in phone.interfaces().map(|i| i.interface_number()) {
+        let interface = match device.claim_interface(number).wait() {
+            Ok(i) => i,
+            Err(e) => {
+                println!("interface {number}: not claimed: {e}");
+                continue;
+            }
+        };
+        match Route::Interface(interface).switch() {
+            Ok(()) => {
+                println!("switched through interface {number}");
+                return Ok(());
+            }
+            Err(e) => println!("interface {number}: claimed, but: {e:#}"),
+        }
     }
-    device
-        .control_out(
-            ControlOut {
-                control_type: ControlType::Vendor,
-                recipient: Recipient::Device,
-                request: START,
-                value: 0,
-                index: 0,
-                data: &[],
-            },
-            CONTROL_TIMEOUT,
-        )
-        .wait()
-        .context("request 53 (start)")?;
-    Ok(())
+    bail!("no route to the phone took the accessory requests")
+}
+
+fn pick_phone(options: &Options) -> Result<DeviceInfo> {
+    find(|d| match options.device {
+        Some((v, p)) => d.vendor_id() == v && d.product_id() == p,
+        None => looks_like_a_phone(d),
+    })?
+    .context("no phone found (try `list`, then --device VID:PID)")
+}
+
+/// Only the switch, for a probe that looks at the system in between.
+fn switch(options: &Options) -> Result<()> {
+    if let Some(d) = find(is_accessory)? {
+        println!("already in accessory mode: {}", describe(&d));
+        return Ok(());
+    }
+    switch_to_accessory(&pick_phone(options)?)
 }
 
 fn run(options: &Options) -> Result<()> {
@@ -220,11 +296,7 @@ fn run(options: &Options) -> Result<()> {
             d
         }
         None => {
-            let phone = find(|d| match options.device {
-                Some((v, p)) => d.vendor_id() == v && d.product_id() == p,
-                None => looks_like_a_phone(d),
-            })?
-            .context("no phone found (try `list`, then --device VID:PID)")?;
+            let phone = pick_phone(options)?;
             let asked = Instant::now();
             switch_to_accessory(&phone)?;
             let found = loop {
