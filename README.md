@@ -84,7 +84,7 @@ release is the first to carry these; `SHA256SUMS.txt` covers everything):
   put `squigl` and `squigl-cli` in `/usr/bin` and install the udev rule that lets you
   open the phone. x86_64, glibc 2.38 or newer and a CPU with AVX2 (requirements of the
   built-in models' prebuilt ONNX Runtime).
-- **Windows 10 or 11** (x64): `squigl-<version>-x64-setup.exe`. It asks for
+- **Windows 11** (x64): `squigl-<version>-x64-setup.exe`. It asks for
   administrator rights because it installs the driver for the phone: a WinUSB package
   for Android's accessory mode, which Windows has none for. Windows only takes a
   signed driver package, and this one is signed on your computer during the install,
