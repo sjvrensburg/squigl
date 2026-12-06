@@ -5,6 +5,8 @@ import { startCorners, statusText, usable, withCorner } from "./squareup";
 describe("squaring up", () => {
   it("says where it is in plain words", () => {
     expect(statusText({ kind: "off" }, null)).toBe("");
+    expect(statusText({ kind: "editing" }, null)).toContain("Put the four corners");
+    expect(statusText({ kind: "editing" }, null, true)).toContain("a guess");
     expect(statusText({ kind: "calibrating", samples: 0, needed: 20 }, null)).toBe("Looking at the picture…");
     expect(statusText({ kind: "calibrating", samples: 7, needed: 20 }, null)).toBe(
       "Looking at the picture… 7 of 20",

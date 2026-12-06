@@ -265,6 +265,11 @@ impl Shared {
         &self.rectifier
     }
 
+    /// The newest frame as the source gave it, before any squaring up.
+    pub fn latest_raw(&self) -> Option<Arc<YuvFrame>> {
+        self.raw.lock().unwrap().clone()
+    }
+
     /// Shows the newest raw frame again, as the rectified view now has it: for when
     /// that changed and the source may not send another frame (an image) or soon.
     /// The frame gets a new number. Returns whether there was one.

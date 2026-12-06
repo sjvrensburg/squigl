@@ -155,13 +155,13 @@
     }
   });
 
-  // Setting the corners starts from the ones set before, else just inside the
-  // picture; the draft goes when the setting is over.
+  // Setting the corners starts from the ones set before, else the engine's guess,
+  // else just inside the picture; the draft goes when the setting is over.
   $effect(() => {
     if (rectify?.state.kind !== "editing") {
       cornerDraft = null;
     } else if (!cornerDraft && capture?.view) {
-      cornerDraft = rectify.corners ?? startCorners(capture.view);
+      cornerDraft = rectify.corners ?? rectify.suggested ?? startCorners(capture.view);
     }
   });
 

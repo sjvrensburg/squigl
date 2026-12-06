@@ -11,10 +11,12 @@
 //! No dependencies: images are plain byte buffers.
 
 mod calibration;
+mod find;
 mod homography;
 mod warp;
 
 pub use calibration::Calibration;
+pub use find::{find_bright_quad, FoundQuad};
 pub use homography::Homography;
 pub use warp::{fit_output, warp_i420, warp_rgb8, I420};
 

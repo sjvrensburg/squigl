@@ -29,10 +29,12 @@ export interface RectifySlice {
   state: RectifyState;
   /** The corners set by hand, on the raw picture's view. */
   corners: Quad | null;
+  /** While they are being set: the engine's guess at them, when it has one. */
+  suggested: Quad | null;
 }
 
 /** Where squaring up is, for the bar under the toolbar. */
-export function statusText(state: RectifyState, model: ModelStatus | null): string {
+export function statusText(state: RectifyState, model: ModelStatus | null, guessed = false): string {
   switch (state.kind) {
     case "off":
       return "";
@@ -61,7 +63,9 @@ export function statusText(state: RectifyState, model: ModelStatus | null): stri
     case "corners":
       return "Squared up by the corners you set.";
     case "editing":
-      return "Put the four corners on the page or screen, then use them.";
+      return guessed
+        ? "These corners are a guess. Move any that are off, then use them."
+        : "Put the four corners on the page or screen, then use them.";
     case "failed":
       return `Could not square up: ${state.error}`;
   }

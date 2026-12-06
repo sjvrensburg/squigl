@@ -117,6 +117,10 @@ pub struct RectifySlice {
     /// The corners set by hand, in the raw picture's view space, clockwise from the
     /// top-left.
     pub corners: Option<Quad>,
+    /// While the corners are being set: a guess at them, where something bright and
+    /// four-sided stands out of the picture ([`squigl_rectify::find_bright_quad`]).
+    /// A place to start the handles from.
+    pub suggested: Option<Quad>,
 }
 
 /// Four corners in a frame's pixels.
@@ -146,6 +150,8 @@ struct State {
     /// Corners set by hand, in raw frame pixels, clockwise from what is to be the
     /// output's top-left.
     corners: Option<[(f64, f64); 4]>,
+    /// A guess at the corners, made as editing began, in raw frame pixels.
+    suggestion: Option<[(f64, f64); 4]>,
     /// Bumped whenever calibration starts over: an estimate from before is dropped.
     epoch: u64,
     calibration: Calibration,
@@ -304,6 +310,7 @@ impl Rectifier {
                 editing: false,
                 size: None,
                 corners: None,
+                suggestion: None,
                 epoch: 0,
                 calibration: Calibration::new(1),
                 since: None,
@@ -360,6 +367,7 @@ impl Rectifier {
         }
         if !enabled {
             state.editing = false;
+            state.suggestion = None;
         }
         drop(state);
         self.inner.changed();
@@ -376,12 +384,16 @@ impl Rectifier {
     }
 
     /// Shows the raw picture (for corners to be set on it), or stops doing so.
-    pub fn set_editing(&self, on: bool) {
+    /// `raw` is the picture as it is now, to guess the corners in.
+    pub fn set_editing(&self, on: bool, raw: Option<&YuvFrame>) {
         let mut state = self.inner.state.lock().unwrap();
         if state.editing == on {
             return;
         }
         state.editing = on;
+        state.suggestion = raw
+            .filter(|f| on && state.size == Some((f.width, f.height)))
+            .and_then(suggest_corners);
         drop(state);
         self.inner.changed();
     }
@@ -391,6 +403,7 @@ impl Rectifier {
     pub fn set_corners(&self, corners: Option<[(f64, f64); 4]>) {
         let mut state = self.inner.state.lock().unwrap();
         state.editing = false;
+        state.suggestion = None;
         state.corners = corners;
         state.resolve();
         drop(state);
@@ -471,6 +484,10 @@ impl Rectifier {
             (Some(c), Some(size)) => Some(corners_to_view(c, rotation, size)),
             _ => None,
         };
+        let suggested = match (state.suggestion, state.size) {
+            (Some(c), Some(size)) => Some(upright(c.map(|p| point_to_view(p, rotation, size)))),
+            _ => None,
+        };
         let model_ready = estimator.as_ref().map(|e| e.ready());
         let rectify_state = if !state.enabled {
             RectifyState::Off
@@ -503,6 +520,7 @@ impl Rectifier {
             gate: state.gate,
             state: rectify_state,
             corners,
+            suggested,
         }
     }
 }
@@ -595,6 +613,29 @@ fn estimate_loop(inner: &Inner) {
             inner.wake();
         }
     }
+}
+
+/// A guess at the page's corners in a raw frame: the bright four-sided thing in it,
+/// when one stands out, fits its outline well and is neither a speck nor the whole
+/// picture.
+fn suggest_corners(frame: &YuvFrame) -> Option<[(f64, f64); 4]> {
+    let found = squigl_rectify::find_bright_quad(&frame.y, frame.width, frame.height)?;
+    (found.fit >= 0.9 && found.coverage <= 0.95).then_some(found.corners)
+}
+
+/// Four corners of a view in the order a front end has them: clockwise from the
+/// one nearest the top-left.
+fn upright(mut q: Quad) -> Quad {
+    let first = (0..4)
+        .min_by(|&a, &b| (q[a][0] + q[a][1]).total_cmp(&(q[b][0] + q[b][1])))
+        .unwrap_or(0);
+    q.rotate_left(first);
+    let turn =
+        (q[1][0] - q[0][0]) * (q[2][1] - q[1][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[1][0]);
+    if turn < 0.0 {
+        q.swap(1, 3);
+    }
+    q
 }
 
 /// A frame as the model takes it: RGB, thinned out by whole steps while both sides
@@ -900,8 +941,10 @@ mod tests {
         let raw = frame(640, 480);
         assert!(r.apply(&raw, true).is_none());
         assert_eq!(r.slice(Rotation::None).state, RectifyState::Unavailable);
-        r.set_editing(true);
+        r.set_editing(true, Some(&raw));
         assert_eq!(r.slice(Rotation::None).state, RectifyState::Editing);
+        // Nothing stands out of this picture: no guess.
+        assert_eq!(r.slice(Rotation::None).suggested, None);
         let drawn: Quad = [[100.0, 80.0], [500.0, 100.0], [520.0, 400.0], [90.0, 380.0]];
         let source = corners_to_source(&drawn, Rotation::None, (640, 480)).unwrap();
         r.set_corners(Some(source));
@@ -916,6 +959,69 @@ mod tests {
         assert_eq!(shown.y[0], raw.y[80 * 640 + 100]);
         r.set_corners(None);
         assert!(r.apply(&raw, true).is_none());
+    }
+
+    #[test]
+    fn a_bright_page_in_a_dark_picture_is_where_the_handles_start() {
+        let (w, h) = (640usize, 480usize);
+        // A bright box from (200, 120) to (500, 360).
+        let y = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                if (200..500).contains(&x) && (120..360).contains(&y) {
+                    220
+                } else {
+                    40
+                }
+            })
+            .collect();
+        let raw = Arc::new(YuvFrame {
+            width: w,
+            height: h,
+            y,
+            u: vec![128; w * h / 4],
+            v: vec![128; w * h / 4],
+        });
+        let r = Rectifier::new();
+        r.configure(true, true);
+        r.apply(&raw, true);
+        r.set_editing(true, Some(&raw));
+        let near = |q: Quad, want: [[f32; 2]; 4]| {
+            q.iter()
+                .zip(want)
+                .all(|(a, b)| (a[0] - b[0]).abs() < 6.0 && (a[1] - b[1]).abs() < 6.0)
+        };
+        let guess = r.slice(Rotation::None).suggested.expect("a guess");
+        assert!(
+            near(
+                guess,
+                [
+                    [200.0, 120.0],
+                    [500.0, 120.0],
+                    [500.0, 360.0],
+                    [200.0, 360.0]
+                ]
+            ),
+            "{guess:?}"
+        );
+        // On the view turned right (480 wide, 640 high) the box is from (120, 200)
+        // to (360, 500), and the guess still starts at its top-left.
+        let turned = r.slice(Rotation::Cw90).suggested.unwrap();
+        assert!(
+            near(
+                turned,
+                [
+                    [120.0, 200.0],
+                    [360.0, 200.0],
+                    [360.0, 500.0],
+                    [120.0, 500.0]
+                ]
+            ),
+            "{turned:?}"
+        );
+        // The guess goes when the setting is over.
+        r.set_editing(false, None);
+        assert_eq!(r.slice(Rotation::None).suggested, None);
     }
 
     #[test]

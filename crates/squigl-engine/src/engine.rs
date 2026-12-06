@@ -832,7 +832,11 @@ impl Engine {
                     Reply::Unchanged
                 } else {
                     self.capture = None;
-                    self.worker.shared.rectifier().set_editing(on);
+                    let raw = self.worker.shared.latest_raw();
+                    self.worker
+                        .shared
+                        .rectifier()
+                        .set_editing(on, raw.as_deref());
                     Reply::Done
                 }
             }

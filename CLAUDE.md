@@ -456,7 +456,10 @@ under the raw frame's lock so a frame and a republish cannot overtake each other
 drops the selection. Corners by hand (`Command::EditCorners` shows the raw picture,
 `SetCorners` takes them in its view space; `corners_to_source` undoes the rotation
 and reorders them so the turned view comes out upright) replace the estimate and
-crop. `[rectify]` has `enabled` and `gate`; `Command::SetRectify` saves it. The
+crop; as editing begins the rectifier guesses them with `find_bright_quad` (`find.rs`:
+Otsu, the largest bright region, its hull, the tightest four-sided wrap; offered at a
+fit of 0.9 or more as the slice's `suggested`, where the handles then start).
+`[rectify]` has `enabled` and `gate`; `Command::SetRectify` saves it. The
 model is squigl-models' `geometry.rs` (`GeometryService`, `models::PAGE_GEOMETRY`):
 PaddlePaddle's official PP-DocLayoutV4 export, fed as V3 is, read at `fetch_name_5`,
 on the CPU outside `RUNTIME` (lectern saw a wrong roll from WebGPU), about 180 ms an

@@ -31,7 +31,9 @@
 </script>
 
 <div class="square-up" role="group" aria-label="Square up">
-  <span role="status" aria-live="polite">{statusText(rectify.state, model)}</span>
+  <span role="status" aria-live="polite">
+    {statusText(rectify.state, model, rectify.corners === null && rectify.suggested !== null)}
+  </span>
   {#if kind === "editing"}
     <button class="primary" disabled={!usable} onclick={onuse}>Use these corners</button>
     <button onclick={() => run({ type: "edit-corners", on: false })}>Cancel</button>
