@@ -676,6 +676,57 @@ describe("reading", () => {
     await until(async () => (await hidden())[0] === false, "the toolbar back");
     assert.deepEqual(await hidden(), [false, "visible"]);
   });
+
+  test("a reading model added in the settings is offered to read with, renamed and removed", async () => {
+    const models = () =>
+      s.execute(`return [...document.querySelectorAll("dialog .model legend")].map((l) => l.textContent.trim());`);
+    const offered = () =>
+      s.execute(`return [...document.querySelectorAll("select option")].map((o) => o.textContent.trim());`);
+    // A click lands off its aim under WebKitWebDriver: focus and Enter instead.
+    const press = async (label) => {
+      await s.execute(
+        `[...document.querySelectorAll("dialog button")].filter((b) => b.textContent.trim().startsWith(arguments[0])).at(-1).focus();`,
+        label,
+      );
+      await s.press("\uE007");
+    };
+    await s.type(await canvas(s), ",");
+    await until(async () => (await s.findAll("dialog[open]")).length === 1, "the dialog");
+    assert.deepEqual(await models(), ["1. test backend (OpenAI-compatible server)"]);
+
+    await press("Add: halo-workbench");
+    await until(async () => (await models()).length === 2, "the new model");
+    assert.equal((await models())[1], "2. Workbench (halo-workbench hint API)");
+    await until(async () => (await offered()).includes("Workbench"), "the model in the pane");
+
+    // Its name is saved when the field is left with Enter.
+    await s.execute(
+      `const name = [...document.querySelectorAll("dialog .model")].at(-1).querySelector("input[type=text]");
+       name.focus(); name.select();`,
+    );
+    await s.cmd("POST", "/actions", {
+      actions: [
+        {
+          type: "key",
+          id: "keyboard",
+          actions: [..."Second\uE007"].flatMap((value) => [
+            { type: "keyDown", value },
+            { type: "keyUp", value },
+          ]),
+        },
+      ],
+    });
+    await until(async () => (await offered()).includes("Second"), "the new name in the pane");
+    assert.equal((await models())[1], "2. Second (halo-workbench hint API)");
+
+    await press("Move up");
+    await until(async () => (await models())[0].startsWith("1. Second"), "the model first");
+    await press("Remove");
+    await until(async () => (await models()).length === 1, "the model gone");
+    assert.deepEqual(await models(), ["1. Second (halo-workbench hint API)"]);
+    await s.press(KEY.Escape);
+    await until(async () => (await s.findAll("dialog[open]")).length === 0, "the dialog closed");
+  });
 });
 
 describe("reading aloud", () => {

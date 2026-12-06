@@ -255,6 +255,12 @@ fn save_dir() -> String {
 }
 
 /// A reading as text and maths runs, the maths as MathML (`squigl_engine::math`).
+/// The prompts squigl ships with, for the settings' "reset to default".
+#[tauri::command]
+fn default_prompts() -> squigl_engine::config::PromptsConfig {
+    Default::default()
+}
+
 #[tauri::command]
 fn math_parts(text: String) -> Vec<squigl_engine::math::Part> {
     squigl_engine::math::parts(&text)
@@ -601,6 +607,7 @@ fn main() -> anyhow::Result<()> {
             page_log,
             save_dir,
             math_parts,
+            default_prompts,
             dev_options,
             dev_save_snapshot,
             dev_reference,
