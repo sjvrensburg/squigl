@@ -199,7 +199,7 @@ mod ffmpeg_backend {
         pub fn decode(&mut self, packet: &[u8]) -> Result<Option<YuvFrame>> {
             // libavcodec reports "Invalid data" for a packet holding only SPS/PPS
             // (it still records them, but that's a noisy error to surface). Like
-            // scrcpy's own client, prepend such a config packet to the next packet.
+            // scrcpy's client does, prepend such a config packet to the next packet.
             if self.codec == Id::H264 && is_config_only(packet) {
                 self.pending_config = Some(packet.to_vec());
                 return Ok(None);
@@ -250,7 +250,7 @@ mod ffmpeg_backend {
     }
 
     /// True if every NAL unit in the Annex-B `packet` is a parameter set (SPS=7,
-    /// PPS=8) -- i.e. it's scrcpy's codec-config packet, not a picture.
+    /// PPS=8) -- a codec-config packet, not a picture.
     pub(super) fn is_config_only(packet: &[u8]) -> bool {
         let mut saw_nal = false;
         let mut i = 0;
