@@ -1,0 +1,45 @@
+; WinUSB for an Android phone in accessory mode (Android Open Accessory), which is
+; how Squigl reaches the phone's camera. The ids are Google's and the same for every
+; phone: 2D00 accessory, 2D01 accessory with USB debugging (the accessory is
+; interface 0), 2D04 and 2D05 the same with audio. Windows has no driver for them.
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGUID   = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider    = %Provider%
+CatalogFile = squigl-accessory.cat
+DriverVer   = 12/06/2026,1.0.0.0
+PnpLockdown = 1
+
+[Manufacturer]
+%Provider% = Devices,NTamd64,NTarm64
+
+[Devices.NTamd64]
+%Accessory% = Install, USB\VID_18D1&PID_2D00
+%Accessory% = Install, USB\VID_18D1&PID_2D01&MI_00
+%Accessory% = Install, USB\VID_18D1&PID_2D04&MI_00
+%Accessory% = Install, USB\VID_18D1&PID_2D05&MI_00
+
+[Devices.NTarm64]
+%Accessory% = Install, USB\VID_18D1&PID_2D00
+%Accessory% = Install, USB\VID_18D1&PID_2D01&MI_00
+%Accessory% = Install, USB\VID_18D1&PID_2D04&MI_00
+%Accessory% = Install, USB\VID_18D1&PID_2D05&MI_00
+
+[Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[Install.HW]
+AddReg = Interface
+
+[Interface]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{0b6d1f3a-3c0e-4c55-9d0a-5a2f1d7c9e41}"
+
+[Strings]
+Provider  = "Squigl"
+Accessory = "Android phone in accessory mode (Squigl)"

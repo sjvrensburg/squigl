@@ -1,17 +1,24 @@
 name: Release
 
 # Tag `vX.Y.Z` -> a GitHub release with:
+#   squigl_X.Y.Z_amd64.deb, squigl-X.Y.Z-1.x86_64.rpm   the app and the CLI, with the udev
+#                                                        rule for the phone
 #   squigl-vX.Y.Z-x86_64-linux.tar.gz    squigl, squigl-cli, libwebgpu_dawn.so, docs, contrib/
+#   squigl-vX.Y.Z-x64-setup.exe          Windows: the app, squigl-cli and the phone's driver
+#   squigl-camera-vX.Y.Z.apk             the phone's app (…-debug.apk without a signing key)
 #   squigl-models-vX.Y.Z.tar.gz          the built-in models (~780 MB), extract to models/
-# Extracting both into one directory gives squigl the models beside the binary, with no
-# download at first run. `squigl` is the Tauri app: it needs the system's WebKitGTK 4.1
-# (and speech-dispatcher, ALSA). Installers (deb/rpm, Windows) are the restructure's
-# Phase 4; until then this archive is all a tag publishes. The model archive is built by squigl-models' fetch_models example, so
-# it is verified against the same checksums the app enforces.
+#   SHA256SUMS.txt
+# Run by hand (Actions > Release > Run workflow) it builds the same, models apart, and
+# keeps them as artifacts of the run: nothing is published.
+#
+# `squigl` on Linux needs the system's WebKitGTK 4.1 (and speech-dispatcher, ALSA); the
+# packages depend on them. The model archive is built by squigl-models' fetch_models
+# example, so it is verified against the same checksums the app enforces.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,7 +27,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
+  linux:
     name: linux x86_64
     # pyke's prebuilt ONNX Runtime (squigl) links against glibc 2.38 / GLIBCXX 3.4.32,
     # so the archive needs a 2024-or-newer distro; 22.04 fails at link time.
@@ -60,10 +67,11 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p squigl-cli -p squigl-desktop
 
-      - name: Package binaries
+      # Before the bundler: it marks the binary it packages with the package's kind.
+      - name: Package the archive
         id: pkg
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="${GITHUB_REF_NAME//\//-}"
           name="squigl-${tag}-x86_64-linux"
           mkdir -p "dist/${name}"
           cp target/release/squigl target/release/squigl-cli "dist/${name}/"
@@ -72,11 +80,36 @@ jobs:
           cp README.md LICENSE NOTICE "dist/${name}/"
           cp -r contrib "dist/${name}/contrib"
           tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          rm -r "dist/${name}"
           echo "archive=dist/${name}.tar.gz" >> "$GITHUB_OUTPUT"
           echo "name=${name}" >> "$GITHUB_OUTPUT"
 
+      - name: Package the deb and the rpm
+        working-directory: crates/squigl-desktop
+        run: |
+          mkdir -p ../../target/release/bundle-extra
+          cp -L ../../target/release/libwebgpu_dawn.so ../../target/release/bundle-extra/
+          ./ui/node_modules/.bin/tauri bundle --config bundle/linux.conf.json
+          cp ../../target/release/bundle/deb/*.deb ../../target/release/bundle/rpm/*.rpm ../../dist/
+          cd ../../dist
+          # squigl_…, like every other file of the release.
+          for f in Squigl*; do mv "$f" "squigl${f#Squigl}"; done
+          ls -la
+
+      - name: Smoke test the archive and the deb
+        run: |
+          mkdir -p /tmp/smoke && tar -C /tmp/smoke -xzf "${{ steps.pkg.outputs.archive }}"
+          /tmp/smoke/${{ steps.pkg.outputs.name }}/squigl-cli --version
+          /tmp/smoke/${{ steps.pkg.outputs.name }}/squigl --help > /dev/null
+          sudo apt-get install -y ./dist/squigl_*.deb
+          squigl-cli --version
+          squigl --help > /dev/null
+          test -f /usr/lib/udev/rules.d/70-squigl.rules
+          test -f /usr/lib/squigl/libwebgpu_dawn.so
+          if ldd /usr/bin/squigl | grep "not found"; then exit 1; fi
+
       - name: Package models
-        id: model
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
@@ -84,24 +117,152 @@ jobs:
           cargo run --release --locked -p squigl-models --example fetch_models -- dist/model/models
           ls dist/model/models
           tar -C dist/model -czf "dist/squigl-models-${GITHUB_REF_NAME}.tar.gz" models
-          echo "archive=dist/squigl-models-${GITHUB_REF_NAME}.tar.gz" >> "$GITHUB_OUTPUT"
+          rm -r dist/model
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    name: windows x86_64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nasm
+        uses: ilammy/setup-nasm@v1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.1
+          cache: npm
+          cache-dependency-path: crates/squigl-desktop/ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows
+          save-if: true
+
+      - name: Web UI
+        working-directory: crates/squigl-desktop/ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build
+        run: cargo build --release --locked -p squigl-cli -p squigl-desktop
+
+      # The installer: the app, squigl-cli (for `--usb-selftest`), the WebGPU
+      # provider's libraries (links into ort's cache: the real files are staged) and
+      # the phone's driver package with the script that installs it.
+      - name: Package the installer
+        working-directory: crates/squigl-desktop
+        run: |
+          mkdir -p ../../target/release/bundle-extra
+          cp -L ../../target/release/webgpu_dawn.dll ../../target/release/dxcompiler.dll ../../target/release/bundle-extra/
+          ./ui/node_modules/.bin/tauri bundle --config bundle/windows.conf.json
+          tag="${GITHUB_REF_NAME//\//-}"
+          mkdir -p ../../dist
+          cp ../../target/release/bundle/nsis/*-setup.exe "../../dist/squigl-${tag}-x64-setup.exe"
+          ls -la ../../dist
+
+      # Installed and taken out again on the runner, driver and all: no phone here,
+      # but the package must go in and the CLI must start from where it was put.
+      - name: Smoke test the installer
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist\*-setup.exe).FullName
+          Start-Process -FilePath $setup -ArgumentList '/S' -Wait
+          $dir = Join-Path $env:ProgramFiles 'Squigl'
+          Get-ChildItem $dir -Recurse | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
+          Get-Content (Join-Path $env:ProgramData 'Squigl\driver.log')
+          & (Join-Path $dir 'squigl-cli.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'squigl-cli did not start' }
+          if (-not ((pnputil /enum-drivers) -match 'squigl-accessory\.inf')) { throw 'the driver package is not in' }
+          Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
+          Start-Sleep -Seconds 5
+          Get-Content (Join-Path $env:ProgramData 'Squigl\driver.log') | Select-Object -Last 12
+          if ((pnputil /enum-drivers) -match 'squigl-accessory\.inf') { throw 'the driver package was left behind' }
+          if (Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -like '*Squigl accessory driver*' }) { throw 'the certificate was left behind' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Signed with the project's key when the repository has one (secrets
+      # ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
+      # ANDROID_KEY_PASSWORD); a debug build otherwise, which every runner signs with
+      # a key of its own, so it cannot be installed over another run's.
+      - name: Build the APK
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SQUIGL_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SQUIGL_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SQUIGL_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          tag="${GITHUB_REF_NAME//\//-}"
+          mkdir -p ../dist
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/squigl.jks"
+            SQUIGL_KEYSTORE="$RUNNER_TEMP/squigl.jks" ./gradlew testReleaseUnitTest assembleRelease
+            rm "$RUNNER_TEMP/squigl.jks"
+            cp app/build/outputs/apk/release/app-release.apk "../dist/squigl-camera-${tag}.apk"
+          else
+            echo "::warning::no signing key in the repository's secrets: a debug APK"
+            ./gradlew testDebugUnitTest assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "../dist/squigl-camera-${tag}-debug.apk"
+          fi
+          ls -la ../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [linux, windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Checksums
         run: |
           cd dist
-          sha256sum *.tar.gz > SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-
-      - name: Smoke test the archive
-        run: |
-          mkdir -p /tmp/smoke && tar -C /tmp/smoke -xzf "${{ steps.pkg.outputs.archive }}"
-          /tmp/smoke/${{ steps.pkg.outputs.name }}/squigl-cli --version
-          /tmp/smoke/${{ steps.pkg.outputs.name }}/squigl --help > /dev/null
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            ${{ steps.pkg.outputs.archive }}
-            ${{ steps.model.outputs.archive }}
-            dist/SHA256SUMS.txt
+          files: dist/*
           generate_release_notes: true
