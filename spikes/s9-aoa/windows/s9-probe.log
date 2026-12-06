@@ -1,0 +1,189 @@
+
+=== System  [20:50:07.271]
+Microsoft Windows 11 Enterprise Evaluation build 26300, PowerShell 5.1.26100.9444, as nt authority\system
+Secure Boot: True
+exe: C:\s9\s9-aoa-host.exe (493056 bytes)
+
+=== Devices before the switch  [20:50:07.676]
+USB\VID_04E8&PID_6860\SERIAL
+    name: USB Composite Device   class: USB   status: OK   problem: CM_PROB_NONE   service: usbccgp
+    HardwareIds: USB\VID_04E8&PID_6860&REV_0400 | USB\VID_04E8&PID_6860
+    CompatibleIds: USB\COMPAT_VID_04E8&DevClass_00&SubClass_00&Prot00 | USB\COMPAT_VID_04E8&DevClass_00&SubClass_00 | USB\COMPAT_VID_04E8&DevClass_00 | USB\DevClass_00&SubClass_00&Prot_00 | USB\DevClass_00&SubClass_00 | USB\DevClass_00 | USB\COMPOSITE
+    DriverInfPath: usb.inf
+    DriverProvider: Microsoft
+    Parent: USB\ROOT_HUB30\5&3aaf5c87&0&0
+USB\VID_04E8&PID_6860&MI_03\7&191CEF5&0&0003
+    name: ADB Interface   class: USBDevice   status: OK   problem: CM_PROB_NONE   service: WINUSB
+    HardwareIds: USB\VID_04E8&PID_6860&REV_0400&MI_03 | USB\VID_04E8&PID_6860&MI_03
+    CompatibleIds: USB\COMPAT_VID_04e8&Class_ff&SubClass_42&Prot_01 | USB\COMPAT_VID_04e8&Class_ff&SubClass_42 | USB\COMPAT_VID_04e8&Class_ff | USB\Class_ff&SubClass_42&Prot_01 | USB\Class_ff&SubClass_42 | USB\Class_ff
+    DriverInfPath: winusb.inf
+    DriverProvider: Microsoft
+    Parent: USB\VID_04E8&PID_6860\SERIAL
+USB\VID_04E8&PID_6860&MI_01\7&191CEF5&0&0001
+    name: USB Serial Device (COM3)   class: Ports   status: OK   problem: CM_PROB_NONE   service: usbser
+    HardwareIds: USB\VID_04E8&PID_6860&REV_0400&MI_01 | USB\VID_04E8&PID_6860&MI_01
+    CompatibleIds: USB\COMPAT_VID_04e8&Class_02&SubClass_02&Prot_01 | USB\COMPAT_VID_04e8&Class_02&SubClass_02 | USB\COMPAT_VID_04e8&Class_02 | USB\Class_02&SubClass_02&Prot_01 | USB\Class_02&SubClass_02 | USB\Class_02
+    DriverInfPath: usbser.inf
+    DriverProvider: Microsoft
+    Parent: USB\VID_04E8&PID_6860\SERIAL
+USB\VID_04E8&PID_6860&MI_00\7&191CEF5&0&0000
+    name: SM-A307FN   class: WPD   status: OK   problem: CM_PROB_NONE   service: WUDFWpdMtp
+    HardwareIds: USB\VID_04E8&PID_6860&REV_0400&MI_00 | USB\VID_04E8&PID_6860&MI_00
+    CompatibleIds: USB\MS_COMP_MTP | USB\COMPAT_VID_04e8&Class_ff&SubClass_ff&Prot_00 | USB\COMPAT_VID_04e8&Class_ff&SubClass_ff | USB\COMPAT_VID_04e8&Class_ff | USB\Class_ff&SubClass_ff&Prot_00 | USB\Class_ff&SubClass_ff | USB\Class_ff
+    DriverInfPath: wpdmtp.inf
+    DriverProvider: Microsoft
+    Parent: USB\VID_04E8&PID_6860\SERIAL
+
+=== What nusb sees  [20:50:09.135]
+> C:\s9\s9-aoa-host.exe list
+  0627:0001 ? QEMU USB Tablet [0:03/00/00] driver=HidUsb id=USB\VID_0627&PID_0001\28754-0000:00:02.2:00.0-1 
+  04e8:6860 ? SAMSUNG_Android [0:ff/ff/00 1:02/02/01 2:0a/00/00 3:ff/42/01] driver=usbccgp id=USB\VID_04E8&PID_6860\SERIAL phone?
+  (exit code 0)
+
+=== The switch (requests 51, 52, 53 through each interface)  [20:50:18.603]
+> C:\s9\s9-aoa-host.exe switch
+  switching 04e8:6860 ? SAMSUNG_Android [0:ff/ff/00 1:02/02/01 2:0a/00/00 3:ff/42/01] driver=usbccgp id=USB\VID_04E8&PID_6860\SERIAL
+  opened the device
+  interface 0: not claimed: incompatible driver is installed for this interface
+  interface 1: not claimed: incompatible driver is installed for this interface
+  interface 2: not claimed: incompatible driver is installed for this interface
+  AOA protocol version 2
+  switched through interface 3
+  (exit code 0)
+accessory seen by Windows after 1 s: True
+
+=== Devices after the switch  [20:50:24.924]
+USB\VID_18D1&PID_2D01&MI_00\7&10B12282&0&0000
+    name: Android Accessory Interface   class:    status: Error   problem: CM_PROB_FAILED_INSTALL   service: 
+    HardwareIds: USB\VID_18D1&PID_2D01&REV_0400&MI_00 | USB\VID_18D1&PID_2D01&MI_00
+    CompatibleIds: USB\COMPAT_VID_18d1&Class_ff&SubClass_ff&Prot_00 | USB\COMPAT_VID_18d1&Class_ff&SubClass_ff | USB\COMPAT_VID_18d1&Class_ff | USB\Class_ff&SubClass_ff&Prot_00 | USB\Class_ff&SubClass_ff | USB\Class_ff
+    Parent: USB\VID_18D1&PID_2D01\SERIAL
+USB\VID_18D1&PID_2D01&MI_01\7&10B12282&0&0001
+    name: Android Accessory Interface   class: USBDevice   status: OK   problem: CM_PROB_NONE   service: WINUSB
+    HardwareIds: USB\VID_18D1&PID_2D01&REV_0400&MI_01 | USB\VID_18D1&PID_2D01&MI_01
+    CompatibleIds: USB\COMPAT_VID_18d1&Class_ff&SubClass_42&Prot_01 | USB\COMPAT_VID_18d1&Class_ff&SubClass_42 | USB\COMPAT_VID_18d1&Class_ff | USB\Class_ff&SubClass_42&Prot_01 | USB\Class_ff&SubClass_42 | USB\Class_ff
+    DriverInfPath: winusb.inf
+    DriverProvider: Microsoft
+    Parent: USB\VID_18D1&PID_2D01\SERIAL
+USB\VID_18D1&PID_2D01\SERIAL
+    name: USB Composite Device   class: USB   status: OK   problem: CM_PROB_NONE   service: usbccgp
+    HardwareIds: USB\VID_18D1&PID_2D01&REV_0400 | USB\VID_18D1&PID_2D01
+    CompatibleIds: USB\COMPAT_VID_18D1&DevClass_00&SubClass_00&Prot00 | USB\COMPAT_VID_18D1&DevClass_00&SubClass_00 | USB\COMPAT_VID_18D1&DevClass_00 | USB\DevClass_00&SubClass_00&Prot_00 | USB\DevClass_00&SubClass_00 | USB\DevClass_00 | USB\COMPOSITE
+    DriverInfPath: usb.inf
+    DriverProvider: Microsoft
+    Parent: USB\ROOT_HUB30\5&3aaf5c87&0&0
+
+=== Stream with the drivers Windows has  [20:50:25.847]
+> C:\s9\s9-aoa-host.exe run --seconds 6
+  already in accessory mode
+  accessory: 18d1:2d01 ? SAMSUNG_Android [0:ff/ff/00 1:ff/42/01] driver=usbccgp id=USB\VID_18D1&PID_2D01\SERIAL
+  Error: claiming interface 0
+  System.Management.Automation.RemoteException
+  Caused by:
+      could not determine driver for interface
+  (exit code 1)
+
+=== Installing a self-signed WinUSB package for 18D1:2D00 / 2D01  [20:50:25.873]
+certificate ADF2A3160E831DD43D5181A97A8149CFB76BD214
+catalog version 2: signature Valid Signature verified.
+> pnputil.exe /add-driver C:\s9\driver\squigl-aoa.inf /install
+  Microsoft PnP Utility
+  
+  Adding driver package:  squigl-aoa.inf
+  Driver package added successfully.
+  Published Name:         oem22.inf
+  Driver package installed on device: USB\VID_18D1&PID_2D01&MI_00\7&10b12282&0&0000
+  
+  Total driver packages:  1
+  Added driver packages:  1
+  (exit code 0)
+> pnputil.exe /scan-devices
+  Microsoft PnP Utility
+  
+  Scanning for device hardware changes.
+  Scan complete.
+  
+  (exit code 0)
+
+=== Devices after the driver install  [20:50:31.971]
+USB\VID_18D1&PID_2D01&MI_00\7&10B12282&0&0000
+    name: Android Accessory Interface   class: USBDevice   status: OK   problem: CM_PROB_NONE   service: WINUSB
+    HardwareIds: USB\VID_18D1&PID_2D01&REV_0400&MI_00 | USB\VID_18D1&PID_2D01&MI_00
+    CompatibleIds: USB\COMPAT_VID_18d1&Class_ff&SubClass_ff&Prot_00 | USB\COMPAT_VID_18d1&Class_ff&SubClass_ff | USB\COMPAT_VID_18d1&Class_ff | USB\Class_ff&SubClass_ff&Prot_00 | USB\Class_ff&SubClass_ff | USB\Class_ff
+    DriverInfPath: oem22.inf
+    DriverProvider: squigl (spike S9)
+    Parent: USB\VID_18D1&PID_2D01\SERIAL
+USB\VID_18D1&PID_2D01&MI_01\7&10B12282&0&0001
+    name: Android Accessory Interface   class: USBDevice   status: OK   problem: CM_PROB_NONE   service: WINUSB
+    HardwareIds: USB\VID_18D1&PID_2D01&REV_0400&MI_01 | USB\VID_18D1&PID_2D01&MI_01
+    CompatibleIds: USB\COMPAT_VID_18d1&Class_ff&SubClass_42&Prot_01 | USB\COMPAT_VID_18d1&Class_ff&SubClass_42 | USB\COMPAT_VID_18d1&Class_ff | USB\Class_ff&SubClass_42&Prot_01 | USB\Class_ff&SubClass_42 | USB\Class_ff
+    DriverInfPath: winusb.inf
+    DriverProvider: Microsoft
+    Parent: USB\VID_18D1&PID_2D01\SERIAL
+USB\VID_18D1&PID_2D01\SERIAL
+    name: USB Composite Device   class: USB   status: OK   problem: CM_PROB_NONE   service: usbccgp
+    HardwareIds: USB\VID_18D1&PID_2D01&REV_0400 | USB\VID_18D1&PID_2D01
+    CompatibleIds: USB\COMPAT_VID_18D1&DevClass_00&SubClass_00&Prot00 | USB\COMPAT_VID_18D1&DevClass_00&SubClass_00 | USB\COMPAT_VID_18D1&DevClass_00 | USB\DevClass_00&SubClass_00&Prot_00 | USB\DevClass_00&SubClass_00 | USB\DevClass_00 | USB\COMPOSITE
+    DriverInfPath: usb.inf
+    DriverProvider: Microsoft
+    Parent: USB\ROOT_HUB30\5&3aaf5c87&0&0
+
+=== Stream with the self-signed WinUSB package  [20:50:32.889]
+> C:\s9\s9-aoa-host.exe run --seconds 6
+  already in accessory mode
+  accessory: 18d1:2d01 ? SAMSUNG_Android [0:ff/ff/00 1:ff/42/01] driver=usbccgp id=USB\VID_18D1&PID_2D01\SERIAL
+  endpoint 0x81, 512 bytes a packet
+  endpoint 0x01, 512 bytes a packet
+  hello: squigl-spike samsung SM-A307FN Android 13
+  164 frames (3 key) in 5.40 s: 30.2 fps, 8.18 Mbit/s; the camera's clock covers 5.42 s
+  first frame 625 ms after asking
+  gap between frames, ms: median 33.5, 95% 39.4, max 43.8
+  ping round trip, ms: median 0.6, 95% 1.2, max 1.2
+  (exit code 0)
+
+=== Verdict  [20:50:38.936]
+SWITCH: worked with the drivers Windows has
+STREAM: not without a driver
+STREAM: worked with the self-signed WinUSB package
+DONE
+
+=== Removing the spike driver and certificate  [20:50:39.987]
+> pnputil.exe /delete-driver oem22.inf /uninstall /force
+  Microsoft PnP Utility
+  
+  Ignoring /force when used with /uninstall to delete driver package.
+  Driver package uninstalled.
+  Driver package deleted successfully.
+  (exit code 0)
+removing ADF2A3160E831DD43D5181A97A8149CFB76BD214 from My
+removing ADF2A3160E831DD43D5181A97A8149CFB76BD214 from Root
+removing ADF2A3160E831DD43D5181A97A8149CFB76BD214 from TrustedPublisher
+> pnputil.exe /scan-devices
+  Microsoft PnP Utility
+  
+  Scanning for device hardware changes.
+  Scan complete.
+  
+  (exit code 0)
+
+=== Devices after removing  [20:50:40.605]
+USB\VID_18D1&PID_2D01&MI_00\7&10B12282&0&0000
+    name: Android Accessory Interface   class:    status: OK   problem: CM_PROB_NONE   service: 
+    HardwareIds: USB\VID_18D1&PID_2D01&REV_0400&MI_00 | USB\VID_18D1&PID_2D01&MI_00
+    CompatibleIds: USB\COMPAT_VID_18d1&Class_ff&SubClass_ff&Prot_00 | USB\COMPAT_VID_18d1&Class_ff&SubClass_ff | USB\COMPAT_VID_18d1&Class_ff | USB\Class_ff&SubClass_ff&Prot_00 | USB\Class_ff&SubClass_ff | USB\Class_ff
+    Parent: USB\VID_18D1&PID_2D01\SERIAL
+USB\VID_18D1&PID_2D01&MI_01\7&10B12282&0&0001
+    name: Android Accessory Interface   class: USBDevice   status: OK   problem: CM_PROB_NONE   service: WINUSB
+    HardwareIds: USB\VID_18D1&PID_2D01&REV_0400&MI_01 | USB\VID_18D1&PID_2D01&MI_01
+    CompatibleIds: USB\COMPAT_VID_18d1&Class_ff&SubClass_42&Prot_01 | USB\COMPAT_VID_18d1&Class_ff&SubClass_42 | USB\COMPAT_VID_18d1&Class_ff | USB\Class_ff&SubClass_42&Prot_01 | USB\Class_ff&SubClass_42 | USB\Class_ff
+    DriverInfPath: winusb.inf
+    DriverProvider: Microsoft
+    Parent: USB\VID_18D1&PID_2D01\SERIAL
+USB\VID_18D1&PID_2D01\SERIAL
+    name: USB Composite Device   class: USB   status: OK   problem: CM_PROB_NONE   service: usbccgp
+    HardwareIds: USB\VID_18D1&PID_2D01&REV_0400 | USB\VID_18D1&PID_2D01
+    CompatibleIds: USB\COMPAT_VID_18D1&DevClass_00&SubClass_00&Prot00 | USB\COMPAT_VID_18D1&DevClass_00&SubClass_00 | USB\COMPAT_VID_18D1&DevClass_00 | USB\DevClass_00&SubClass_00&Prot_00 | USB\DevClass_00&SubClass_00 | USB\DevClass_00 | USB\COMPOSITE
+    DriverInfPath: usb.inf
+    DriverProvider: Microsoft
+    Parent: USB\ROOT_HUB30\5&3aaf5c87&0&0
+REMOVED
