@@ -9,11 +9,13 @@
 //! and H.264 decode are implemented here. See the repository README for the full
 //! architecture and scope.
 
+pub mod accessory;
 pub mod adb;
 pub mod cameras;
 pub mod convert;
 pub mod decode;
 pub mod error;
+pub mod packet;
 pub mod protocol;
 pub mod replay;
 pub mod session;

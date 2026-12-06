@@ -38,20 +38,7 @@ const FLAG_CONFIG: u64 = 1 << 62;
 const FLAG_KEY_FRAME: u64 = 1 << 61;
 const PTS_MASK: u64 = !(FLAG_SESSION | FLAG_CONFIG | FLAG_KEY_FRAME);
 
-/// The stream's frame size, from a session-meta packet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CodecMeta {
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, Clone)]
-pub struct FramePacket {
-    pub is_config: bool,
-    pub is_key_frame: bool,
-    pub pts_us: u64,
-    pub data: Vec<u8>,
-}
+pub use crate::packet::{CodecMeta, FramePacket};
 
 /// One unit of the stream after the codec id.
 #[derive(Debug, Clone)]

@@ -15,7 +15,7 @@
 
 use crate::decode::{Backend, Decoder};
 use crate::error::{Error, Result};
-use crate::protocol::{CodecMeta, FramePacket};
+use crate::packet::{CodecMeta, FramePacket};
 use crate::sink::FrameSink;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};

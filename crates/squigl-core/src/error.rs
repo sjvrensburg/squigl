@@ -27,6 +27,24 @@ pub enum Error {
     #[error("unexpected scrcpy protocol data: {0}")]
     Protocol(String),
 
+    /// The accessory link ([`crate::accessory`]) carried something that is not its
+    /// protocol.
+    #[error("unexpected data from the phone's app: {0}")]
+    AccessoryProtocol(String),
+
+    /// The phone's app answered a request with a refusal; `code` is the protocol's
+    /// (`camera-in-use`, `no-such-camera`, `permission`, ...).
+    #[error("the phone's app could not do that: {message}")]
+    PhoneRefused { code: String, message: String },
+
+    /// The phone's app did not answer in time (not open, or waiting on a prompt).
+    #[error("the phone's app did not answer within {0:?}")]
+    AccessoryTimeout(std::time::Duration),
+
+    /// The accessory link went away (unplugged, or the app closed it).
+    #[error("the phone's app closed the link")]
+    AccessoryClosed,
+
     #[error("video stream stalled: no data from the phone for {0:?}")]
     StreamStalled(std::time::Duration),
 
