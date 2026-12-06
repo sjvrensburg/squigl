@@ -7,10 +7,13 @@
 #
 # Written for Windows PowerShell 5.1, as the QEMU guest agent runs it (SYSTEM, no
 # desktop): nothing here asks a question.
+# (No [Parameter()] attribute: with one, Windows PowerShell 5.1 has no $PSScriptRoot
+# yet when the defaults are worked out.)
 param(
-    [Parameter(Mandatory = $true)][string]$Setup,
+    [string]$Setup,
     [string]$Log = (Join-Path $PSScriptRoot 'installer-check.log')
 )
+if (-not $Setup) { throw 'usage: installer_check.ps1 -Setup SETUP.exe' }
 $ErrorActionPreference = 'Continue'
 $Dir = Join-Path $env:ProgramFiles 'Squigl'
 $DriverLog = Join-Path $env:ProgramData 'Squigl\driver.log'

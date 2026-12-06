@@ -31,6 +31,8 @@ Three decisions, taken when the Tauri app had most of what the egui window had, 
 
 *Status, 2026-12-06:* the accessory link, the app (`android/`), the engine's source, `squigl-cli` and the app's use of it are in, and ADB, scrcpy-server and WebRTC pairing are gone. On the one phone it streams 1080p to 4000x2250 at 27-29 fps on Linux and, with USB debugging on and a self-signed WinUSB package for the accessory, in the Windows 11 VM: `squigl-cli --usb-selftest` passed every check there on its first run (`spikes/s9-aoa/windows/selftest-windows.log`). Not yet tried: the attended checks (the cable pulled, the app closed by hand), other phones, a properly signed driver package.
 
+*Packaging, 2026-12-06:* a deb and an rpm with the udev rule, a Windows installer that puts the accessory's driver package in (signed on the machine, see `crates/squigl-desktop/bundle/windows/driver.ps1`) and the APK, all built by `release.yml`, which can be run by hand without publishing. In the VM the installer went in, the phone switched and took the installer's driver, the installed `squigl-cli --usb-selftest` passed every check, and the uninstaller left neither package nor certificate nor file (`spikes/s9-aoa/windows/installer-check.log`). Not seen: the app's window on Windows with the phone (the check runs without a desktop). No release has been cut and no APK signing key made: both are a person's to do.
+
 The order: collapse to Tauri (done, below) → the AOA source and app beside the old links → remove ADB, scrcpy and WebRTC → packaging (Phase 6, reshaped: a udev rule on Linux, the accessory driver package on Windows, the APK) → the rectified view → the rest of lectern. `main` is not releasable between the first and the fourth; 0.10 stays the release.
 
 ### Decisions
