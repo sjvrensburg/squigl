@@ -561,7 +561,12 @@ mod tests {
         if std::env::var_os("SQUIGL_BLESS").is_some() {
             std::fs::write(path, &written).unwrap();
         }
-        let recorded = std::fs::read_to_string(path).unwrap();
+        // Line by line: a Windows checkout may end them with CR LF.
+        let recorded: String = std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| format!("{line}\n"))
+            .collect();
         assert_eq!(
             recorded, written,
             "the wire format changed: see the test's comment"
