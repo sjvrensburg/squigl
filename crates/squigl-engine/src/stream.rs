@@ -426,7 +426,7 @@ impl Shared {
         let mut cfg = self.config.lock().unwrap();
         if cfg.source != source {
             cfg.source = source;
-            drop(cfg);
+            // Before the lock goes: see the worker's loop.
             self.restart();
         }
     }
@@ -714,11 +714,17 @@ fn run_loop(shared: &Arc<Shared>, wake: &dyn Fn()) {
     let mut backoff = MIN_BACKOFF;
     let mut tee: Option<Tee> = None;
     while !shared.stop.load(Ordering::Relaxed) {
-        shared.restart.store(false, Ordering::Relaxed);
+        // Taken together, under the config's lock, as `use_source` sets them: a
+        // restart asked for with a new source is either still to come (and ends
+        // the session about to start) or is this very pass, never both.
+        let config = {
+            let config = shared.config.lock().unwrap();
+            shared.restart.store(false, Ordering::Relaxed);
+            config.clone()
+        };
         shared.set_status(Status::Connecting);
         wake();
 
-        let config = shared.config.lock().unwrap().clone();
         let outcome = run_session(shared, &config, &mut tee, wake, &mut backoff);
         if shared.stop.load(Ordering::Relaxed) {
             break;
@@ -1759,7 +1765,12 @@ mod tests {
         assert!(stopped(&w), "{:?}", w.shared.status());
         let changes = w.shared.status_changes();
         std::thread::sleep(Duration::from_millis(1500));
-        assert_eq!(w.shared.status_changes(), changes, "it was left alone");
+        assert_eq!(
+            w.shared.status_changes(),
+            changes,
+            "it was left alone, and is now {:?}",
+            w.shared.status()
+        );
         assert_eq!(phone.starts().len(), 1);
         // Asked again, with a phone that agrees.
         drop(phone);
