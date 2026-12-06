@@ -17,6 +17,26 @@ android {
     versionCode = 1
     versionName = "0.1.0"
   }
+  // A release is signed with the project's key when the build is given one (the
+  // release workflow, from repository secrets); without it there is no release
+  // build to install, only the debug one.
+  val keystore: String? = System.getenv("SQUIGL_KEYSTORE")
+  signingConfigs {
+    if (keystore != null) {
+      create("release") {
+        storeFile = file(keystore)
+        storePassword = System.getenv("SQUIGL_KEYSTORE_PASSWORD")
+        keyAlias = System.getenv("SQUIGL_KEY_ALIAS")
+        keyPassword = System.getenv("SQUIGL_KEY_PASSWORD")
+      }
+    }
+  }
+  buildTypes {
+    release {
+      isMinifyEnabled = false
+      signingConfig = signingConfigs.findByName("release")
+    }
+  }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17

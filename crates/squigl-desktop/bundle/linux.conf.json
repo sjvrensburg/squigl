@@ -1,0 +1,48 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "rpm"
+    ],
+    "category": "Utility",
+    "license": "Apache-2.0",
+    "licenseFile": "../../LICENSE",
+    "homepage": "https://github.com/sjvrensburg/squigl",
+    "shortDescription": "An Android phone as a document camera and magnifier",
+    "longDescription": "Squigl shows an Android phone's camera on the computer, magnified and in colours that suit your eyes, and reads handwriting and maths from it, aloud if you like. The phone is reached over a USB cable with the Squigl camera app on it.",
+    "linux": {
+      "deb": {
+        "depends": [
+          "libspeechd2",
+          "libasound2"
+        ],
+        "files": {
+          "/usr/bin/squigl-cli": "../../target/release/squigl-cli",
+          "/usr/lib/squigl/libwebgpu_dawn.so": "../../target/release/bundle-extra/libwebgpu_dawn.so",
+          "/usr/lib/udev/rules.d/70-squigl.rules": "../../contrib/70-squigl.rules",
+          "/usr/share/doc/squigl/NOTICE": "../../NOTICE",
+          "/usr/share/doc/squigl/README.md": "../../README.md"
+        },
+        "postInstallScript": "bundle/linux/postinst.sh",
+        "postRemoveScript": "bundle/linux/postrm.sh"
+      },
+      "rpm": {
+        "depends": [
+          "speech-dispatcher",
+          "alsa-lib"
+        ],
+        "files": {
+          "/usr/bin/squigl-cli": "../../target/release/squigl-cli",
+          "/usr/lib/squigl/libwebgpu_dawn.so": "../../target/release/bundle-extra/libwebgpu_dawn.so",
+          "/usr/lib/udev/rules.d/70-squigl.rules": "../../contrib/70-squigl.rules",
+          "/usr/share/doc/squigl/NOTICE": "../../NOTICE",
+          "/usr/share/doc/squigl/README.md": "../../README.md"
+        },
+        "postInstallScript": "bundle/linux/postinst.sh",
+        "postRemoveScript": "bundle/linux/postrm.sh"
+      }
+    },
+    "publisher": "Squigl"
+  }
+}

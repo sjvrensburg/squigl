@@ -1,0 +1,164 @@
+
+=== System  [23:36:01.247]
+Microsoft Windows 11 Enterprise Evaluation build 26300, as nt authority\system
+setup: C:\s9\squigl-feature-packaging-x64-setup.exe (21738295 bytes)
+before: package in: False; certificates: 
+
+=== Devices before  [23:36:01.867]
+USB\VID_04E8&PID_685D\<serial>   SAMSUNG_Android   status OK   service WINUSB   inf winusb.inf   provider Microsoft
+
+=== Install  [23:36:02.257]
+installer exit code 0
+  \driver  1
+  \dxcompiler.dll  16791552
+  \NOTICE.txt  5682
+  \squigl-cli.exe  3502592
+  \squigl.exe  50535424
+  \uninstall.exe  84076
+  \webgpu_dawn.dll  6517760
+  \driver\driver.ps1  4835
+  \driver\squigl-accessory.cat  1845
+  \driver\squigl-accessory.cer  834
+  \driver\squigl-accessory.inf  1415
+--- driver.log
+  [2026-12-06 23:36:07] Installing the accessory driver package
+  [2026-12-06 23:36:07] certificate FE6CDDC7542548AC3C2A4691AB169262F55329ED
+  [2026-12-06 23:36:07] catalog signature: Valid Signature verified.
+  [2026-12-06 23:36:07] > pnputil.exe /add-driver C:\Program Files\Squigl\driver\squigl-accessory.inf /install
+  [2026-12-06 23:36:08]   Microsoft PnP Utility
+  [2026-12-06 23:36:08]   
+  [2026-12-06 23:36:08]   Adding driver package:  squigl-accessory.inf
+  [2026-12-06 23:36:08]   Driver package added successfully.
+  [2026-12-06 23:36:08]   Published Name:         oem22.inf
+  [2026-12-06 23:36:08]   Driver package installed on device: USB\VID_18D1&PID_2D01&MI_00\7&10b12282&0&0000
+  [2026-12-06 23:36:08]   Driver package installed on device: USB\VID_18D1&PID_2D00\<serial>
+  [2026-12-06 23:36:08]   
+  [2026-12-06 23:36:08]   Total driver packages:  1
+  [2026-12-06 23:36:08]   Added driver packages:  1
+  [2026-12-06 23:36:08]   (exit code 0)
+  [2026-12-06 23:36:08] > pnputil.exe /scan-devices
+  [2026-12-06 23:36:08]   Microsoft PnP Utility
+  [2026-12-06 23:36:08]   
+  [2026-12-06 23:36:08]   Scanning for device hardware changes.
+  [2026-12-06 23:36:08]   Scan complete.
+  [2026-12-06 23:36:08]   
+  [2026-12-06 23:36:08]   (exit code 0)
+  [2026-12-06 23:36:08] INSTALLED
+package in: True; certificates: Root (private key: False), TrustedPublisher (private key: False)
+
+=== The cameras (the switch to accessory mode happens here)  [23:36:08.634]
+> C:\Program Files\Squigl\squigl-cli.exe --list-sizes
+  [2026-12-06T21:36:09Z INFO  squigl_core::accessory::usb] 04e8:685d SAMSUNG_Android is an accessory after 1019 ms
+  [2026-12-06T21:36:09Z INFO  squigl_core::accessory] samsung SM-A307FN (Android API 33), app 0.1.0: 2 camera(s)
+  samsung SM-A307FN (Android API 33), Squigl camera 0.1.0
+  camera 0 (back, zoom 1-4x, torch)
+    4000x3000   (exceeds decoder limit)
+    4000x2250
+    2992x2992
+    3840x2160
+    4000x1844
+    2336x1080
+    1920x1080
+    1440x1080
+    1088x1088
+    1280x720
+    960x720
+    720x480
+    640x480
+    640x360
+    352x288
+    320x240
+    256x144
+    176x144
+  camera 1 (front, zoom 1-4x)
+    4608x3456   (exceeds decoder limit)
+    4608x2592   (exceeds decoder limit)
+    3456x3456   (exceeds decoder limit)
+    4608x2128   (exceeds decoder limit)
+    3840x2160
+    2336x1080
+    1920x1080
+    1440x1080
+    1088x1088
+    1280x720
+    960x720
+    720x480
+    640x480
+    640x360
+    352x288
+    320x240
+    256x144
+    176x144
+  
+  Marked sizes cannot be used with the openh264 decoder; `--resolution max` picks the largest usable one.
+  (exit code 0)
+
+=== Devices after the switch  [23:36:13.022]
+USB\VID_18D1&PID_2D01&MI_00\7&10B12282&0&0000   Android Accessory Interface   status OK   service WINUSB   inf oem22.inf   provider Squigl
+USB\VID_18D1&PID_2D01&MI_01\7&10B12282&0&0001   Android Accessory Interface   status OK   service WINUSB   inf winusb.inf   provider Microsoft
+USB\VID_18D1&PID_2D01\<serial>   USB Composite Device   status OK   service usbccgp   inf usb.inf   provider Microsoft
+
+=== The self-test, from where the installer put it  [23:36:13.446]
+> C:\Program Files\Squigl\squigl-cli.exe --usb-selftest --selftest-log C:\s9\installer-selftest.log
+  squigl-cli 0.10.0 USB self-test on windows (openh264 decoder)
+  [2026-12-06T21:36:13Z INFO  squigl_core::accessory] samsung SM-A307FN (Android API 33), app 0.1.0: 2 camera(s)
+  PASS connect: samsung SM-A307FN (Android API 33), app 0.1.0, 2 camera(s), after 26 ms
+       camera 0 back zoom Some((1.0, 4.0)) torch true sizes [(4000, 3000), (4000, 2250), (2992, 2992), (3840, 2160), (4000, 1844), (2336, 1080), (1920, 1080), (1440, 1080), (1088, 1088), (1280, 720), (960, 720), (720, 480), (640, 480), (640, 360), (352, 288), (320, 240), (256, 144), (176, 144)]
+       camera 1 front zoom Some((1.0, 4.0)) torch false sizes [(4608, 3456), (4608, 2592), (3456, 3456), (4608, 2128), (3840, 2160), (2336, 1080), (1920, 1080), (1440, 1080), (1088, 1088), (1280, 720), (960, 720), (720, 480), (640, 480), (640, 360), (352, 288), (320, 240), (256, 144), (176, 144)]
+  PASS stream at the usual size: 160 frames of 1920x1080 in 6.0 s (26.6 a second), longest gap 376 ms
+  PASS zoom: to 2x reported: true; back reported: true
+  PASS torch: on reported: true; off reported: true
+  PASS stream at the largest size: 139 frames of 4000x2250 in 5.0 s (27.8 a second), longest gap 43 ms
+  PASS camera 1 (front): 79 frames of 1920x1080 in 3.0 s (26.2 a second), longest gap 40 ms
+  [2026-12-06T21:36:34Z WARN  squigl_core::replay] recording ends mid-packet; playing what came before
+  PASS record and replay: recorded 81 frames, played back 79 at 1920x1080
+  [2026-12-06T21:36:35Z INFO  squigl_core::accessory] samsung SM-A307FN (Android API 33), app 0.1.0: 2 camera(s)
+  PASS a second session on the same link: hello after 368 ms; 51 frames of 1920x1080 in 2.0 s (25.1 a second), longest gap 41 ms
+  SKIP the cable pulled, the app closed: they need hands (--attended)
+  
+  RESULT: all passed
+  (exit code 0)
+
+=== Does the app start  [23:36:37.546]
+> C:\Program Files\Squigl\squigl.exe --help
+  (exit code 0)
+
+=== Uninstall  [23:36:37.578]
+uninstaller exit code 0
+--- driver.log
+  [2026-12-06 23:36:38]   Ignoring /force when used with /uninstall to delete driver package.
+  [2026-12-06 23:36:38]   Driver package uninstalled.
+  [2026-12-06 23:36:38]   Driver package deleted successfully.
+  [2026-12-06 23:36:38]   (exit code 0)
+  [2026-12-06 23:36:38] removing certificate FE6CDDC7542548AC3C2A4691AB169262F55329ED from Root
+  [2026-12-06 23:36:38] removing certificate FE6CDDC7542548AC3C2A4691AB169262F55329ED from TrustedPublisher
+  [2026-12-06 23:36:38] > pnputil.exe /scan-devices
+  [2026-12-06 23:36:38]   Microsoft PnP Utility
+  [2026-12-06 23:36:38]   
+  [2026-12-06 23:36:38]   Scanning for device hardware changes.
+  [2026-12-06 23:36:38]   Scan complete.
+  [2026-12-06 23:36:38]   
+  [2026-12-06 23:36:38]   (exit code 0)
+  [2026-12-06 23:36:38] REMOVED
+
+=== Devices after  [23:36:47.804]
+USB\VID_18D1&PID_2D01&MI_00\7&10B12282&0&0000   Android Accessory Interface   status OK   service    inf    provider 
+USB\VID_18D1&PID_2D01&MI_01\7&10B12282&0&0001   Android Accessory Interface   status OK   service WINUSB   inf winusb.inf   provider Microsoft
+USB\VID_18D1&PID_2D01\<serial>   USB Composite Device   status OK   service usbccgp   inf usb.inf   provider Microsoft
+
+=== Verdict  [23:36:48.209]
+INSTALL: exit code 0; app there: True; driver package in: True
+KEY: private key kept: False
+LIST: exit code 0
+SELFTEST: exit code 0
+PASS connect: samsung SM-A307FN (Android API 33), app 0.1.0, 2 camera(s), after 26 ms
+PASS stream at the usual size: 160 frames of 1920x1080 in 6.0 s (26.6 a second), longest gap 376 ms
+PASS zoom: to 2x reported: true; back reported: true
+PASS torch: on reported: true; off reported: true
+PASS stream at the largest size: 139 frames of 4000x2250 in 5.0 s (27.8 a second), longest gap 43 ms
+PASS camera 1 (front): 79 frames of 1920x1080 in 3.0 s (26.2 a second), longest gap 40 ms
+PASS record and replay: recorded 81 frames, played back 79 at 1920x1080
+PASS a second session on the same link: hello after 368 ms; 51 frames of 1920x1080 in 2.0 s (25.1 a second), longest gap 41 ms
+APP: --help exit code 0
+UNINSTALL: driver package left: False; certificates left: ; files left: 
+DONE

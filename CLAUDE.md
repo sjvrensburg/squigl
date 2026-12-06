@@ -72,14 +72,32 @@ Record the phone once, then run anything against the recording with **no phone**
 
 ## Releases
 
-`.github/workflows/release.yml` runs on a `v*` tag: builds the web UI, then the app and
-the CLI, on ubuntu-24.04 (the prebuilt ONNX Runtime needs glibc 2.38), packages them
-with the dereferenced `libwebgpu_dawn.so`, docs and `contrib/`, builds the models
-archive with squigl-models' `fetch_models` example (so it carries the in-binary
-checksums), and publishes a GitHub release with `SHA256SUMS.txt`. The archive's
-`squigl` needs the system's WebKitGTK 4.1; installers (deb/rpm with the udev rule,
-Windows with the accessory driver) are the restructure's Phase 4, and the AppImage went
-with egui (`models.rs` still looks beside `$APPIMAGE`). Cut one with
+`.github/workflows/release.yml` runs on a `v*` tag (or by hand, Actions > Release >
+Run workflow, which builds everything but the models archive as artifacts and
+publishes nothing): three jobs and a `publish` that gathers them with
+`SHA256SUMS.txt`. `linux` (ubuntu-24.04: the prebuilt ONNX Runtime needs glibc 2.38)
+builds the web UI, the app and the CLI, the archive (with the dereferenced
+`libwebgpu_dawn.so`, docs and `contrib/`), then the deb and rpm with Tauri's bundler
+(`tauri bundle --config bundle/linux.conf.json`, the CLI from the UI's dev
+dependencies; the config is an overlay in `crates/squigl-desktop/bundle/`, not
+`tauri.conf.json`, so a plain `cargo build` needs none of the staged files) --
+`squigl` and `squigl-cli` in `/usr/bin`, the dawn library in `/usr/lib/squigl/` (the
+second rpath `build.rs` sets), `contrib/70-squigl.rules` in `/usr/lib/udev/rules.d/`
+with a udev reload -- and the models archive with squigl-models' `fetch_models`
+example (so it carries the in-binary checksums). `windows` builds the NSIS installer
+(`bundle/windows.conf.json`, per machine): the app, `squigl-cli.exe`,
+`webgpu_dawn.dll` and `dxcompiler.dll`, and `driver/` -- `squigl-accessory.inf`
+(WinUSB for `18d1:2d00`/`2d01`/`2d04`/`2d05`) and `driver.ps1`, which
+`bundle/windows/hooks.nsh` runs after install and before uninstall (through
+`Sysnative`: the installer is 32-bit and pnputil is not): it makes a code-signing
+certificate on the machine, trusts it there, signs the catalog, adds the package
+with pnputil and deletes the private key; its log is
+`%ProgramData%\Squigl\driver.log`. The job installs and uninstalls it on the runner.
+`android` builds the APK, signed when the repository has the secrets
+`ANDROID_KEYSTORE_BASE64`/`_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD`
+(`SQUIGL_KEYSTORE*` to Gradle), a debug one otherwise. The bundler marks the binary
+it packages, so the archive is made first. `models.rs` still looks beside `$APPIMAGE`
+(the AppImage went with egui). Cut one with
 `git tag vX.Y.Z && git push --tags` after bumping `[workspace.package].version`.
 `LICENSE` is Apache-2.0 and `NOTICE` lists third-party terms -- keep it current when a
 component is added (a model, a runtime, ported code).

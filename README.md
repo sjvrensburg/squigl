@@ -76,15 +76,31 @@ block the CLI's V4L2 device, and are worth checking first (the app needs neither
 
 ## Install
 
-**Release archive** (x86_64 Linux with glibc 2.38 or newer -- Ubuntu 24.04, Fedora 39,
-Debian 13 and later -- and a CPU with AVX2, both requirements of the built-in models'
-prebuilt ONNX Runtime): `squigl-<version>-x86_64-linux.tar.gz` from the
-[releases page](https://github.com/sjvrensburg/squigl/releases) contains `squigl`,
-`squigl-cli`, the `libwebgpu_dawn.so` the GPU path needs (found next to the binary),
-and `contrib/`. The built-in models (~780 MB) are fetched when you first ask for them,
-into `~/.cache/squigl/models/`; or extract `squigl-models-<version>.tar.gz` into the
-same directory to have them offline (`models/` beside the binaries). `SHA256SUMS.txt`
-covers everything.
+From the [releases page](https://github.com/sjvrensburg/squigl/releases) (the next
+release is the first to carry these; `SHA256SUMS.txt` covers everything):
+
+- **Debian, Ubuntu** (24.04 or newer): `sudo apt install ./squigl_<version>_amd64.deb`.
+  **Fedora** (39 or newer): `sudo dnf install ./squigl-<version>-1.x86_64.rpm`. Both
+  put `squigl` and `squigl-cli` in `/usr/bin` and install the udev rule that lets you
+  open the phone. x86_64, glibc 2.38 or newer and a CPU with AVX2 (requirements of the
+  built-in models' prebuilt ONNX Runtime).
+- **Windows 11** (x64): `squigl-<version>-x64-setup.exe`. It asks for
+  administrator rights because it installs the driver for the phone: a WinUSB package
+  for Android's accessory mode, which Windows has none for. Windows only takes a
+  signed driver package, and this one is signed on your computer during the install,
+  with a certificate made for it there and then, trusted by that computer alone, whose
+  private key is deleted once the package is signed (what Zadig does). Uninstalling
+  removes the driver and the certificate. The installer is not code-signed, so
+  SmartScreen will warn about it.
+- **The phone**: `squigl-camera-<version>.apk`, opened on the phone (Android asks
+  once whether to allow installing from that source).
+- **Any x86_64 Linux**: `squigl-<version>-x86_64-linux.tar.gz` holds `squigl`,
+  `squigl-cli`, the `libwebgpu_dawn.so` the GPU path needs (found next to the binary)
+  and `contrib/`, whose `70-squigl.rules` you install yourself (see "The phone app").
+
+The built-in models (~780 MB) are fetched when you first ask for them, into
+`~/.cache/squigl/models/`; or extract `squigl-models-<version>.tar.gz` into the
+directory of the binaries to have them offline (`models/` beside them).
 
 **From source**:
 
@@ -110,19 +126,19 @@ files are public).
 
 ## Usage
 
-### The phone
+### The phone app
 
-1. Put the **Squigl camera** app on the phone. It is built from `android/`
-   (`cd android && ./gradlew assembleDebug`, then
-   `adb install app/build/outputs/apk/debug/app-debug.apk`; CI attaches the APK to each
-   run as `squigl-camera-debug-apk`). A release will carry a signed one.
-2. Linux: let your user open a phone in accessory mode, once:
+1. Put the **Squigl camera** app on the phone: the APK of a release, or built from
+   `android/` (`cd android && ./gradlew assembleDebug`, then
+   `adb install app/build/outputs/apk/debug/app-debug.apk`; CI attaches that APK to
+   each run as `squigl-camera-debug-apk`).
+2. Linux: your user must be allowed to open a phone in accessory mode. The deb and
+   the rpm see to it; from the archive or from source, once:
    `sudo cp contrib/70-squigl.rules /etc/udev/rules.d/ && sudo udevadm control --reload`.
-   (With USB debugging on, the phone is open to you already and this is not needed.)
-   Windows: USB debugging has to be on (Windows gives the phone to its file-transfer
-   driver otherwise, and squigl cannot ask it to switch), and the accessory needs a
-   WinUSB driver, which the installer will carry; until then see
-   `spikes/s9-aoa/windows`.
+   Windows: the installer puts the driver in, and USB debugging has to be on on the
+   phone (Windows gives the phone to its file-transfer driver otherwise, and squigl
+   cannot ask it to switch): Settings, About phone, tap Build number seven times,
+   then Developer options, USB debugging.
 3. Plug the phone in and start `squigl` (or `squigl-cli`). The first time, the phone
    asks whether to open Squigl camera for the accessory: tick **Always open** and say
    yes, and allow the camera. After that it starts by itself, screen off included.
@@ -300,7 +316,7 @@ and for testing on a machine with no phone.
   a video call) is holding it. Close it and press Try now.
 - **No phone found**: check the USB cable actually carries data (some are
   charge-only) and unlock the phone. On Linux, `lsusb` should list it; if squigl may
-  not open it, the udev rule from "The phone" is missing.
+  not open it, the udev rule from "The phone app" is missing.
 - **The phone is found and its app does not answer**: Android is asking whether to
   open Squigl camera (unlock the phone and look), or the app is not installed.
 - **`/dev/videoN` never appears** even after `install-system-config.sh` and a reboot:

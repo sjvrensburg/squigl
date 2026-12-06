@@ -1,0 +1,27 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Squigl",
+    "category": "Utility",
+    "license": "Apache-2.0",
+    "licenseFile": "../../LICENSE",
+    "homepage": "https://github.com/sjvrensburg/squigl",
+    "shortDescription": "An Android phone as a document camera and magnifier",
+    "longDescription": "Squigl shows an Android phone's camera on the computer, magnified and in colours that suit your eyes, and reads handwriting and maths from it, aloud if you like. The phone is reached over a USB cable with the Squigl camera app on it.",
+    "resources": {
+      "../../target/release/squigl-cli.exe": "squigl-cli.exe",
+      "../../target/release/bundle-extra/webgpu_dawn.dll": "webgpu_dawn.dll",
+      "../../target/release/bundle-extra/dxcompiler.dll": "dxcompiler.dll",
+      "bundle/windows/squigl-accessory.inf": "driver/squigl-accessory.inf",
+      "bundle/windows/driver.ps1": "driver/driver.ps1",
+      "../../NOTICE": "NOTICE.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "bundle/windows/hooks.nsh"
+      }
+    }
+  }
+}
