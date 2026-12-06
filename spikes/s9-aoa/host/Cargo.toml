@@ -1,0 +1,12 @@
+[package]
+name = "s9-aoa-host"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Spike S9: not a workspace member (see ../README.md).
+[workspace]
+
+[dependencies]
+nusb = "0.2"
+anyhow = "1"
