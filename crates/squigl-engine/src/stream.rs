@@ -1653,26 +1653,27 @@ mod tests {
         let phone = attach(
             &w,
             FakePhoneOptions {
-                sizes: vec![(640, 480), (320, 240)],
+                // (Not the test pattern's size, which shows until the phone does.)
+                sizes: vec![(480, 360), (320, 240)],
                 ..Default::default()
             },
         );
         assert_eq!(w.shared.source(), SourceSpec::Usb);
-        wait_for(|| matches!(w.shared.status(), Status::Streaming { width: 640, .. }));
+        wait_for(|| matches!(w.shared.status(), Status::Streaming { width: 480, .. }));
         // Nothing configured is 1080p or the nearest below: here, the largest.
         assert!(
             matches!(
                 w.shared.status(),
                 Status::Streaming {
-                    width: 640,
-                    height: 480
+                    width: 480,
+                    height: 360
                 }
             ),
             "{:?}",
             w.shared.status()
         );
-        wait_for(|| w.shared.latest().is_some_and(|f| f.width == 640));
-        assert_eq!(w.shared.latest().unwrap().width, 640);
+        wait_for(|| w.shared.latest().is_some_and(|f| f.width == 480));
+        assert_eq!(w.shared.latest().unwrap().width, 480);
         assert_eq!(
             w.shared.capabilities(),
             Capabilities {
@@ -1720,7 +1721,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        wait_for(|| matches!(w.shared.status(), Status::Streaming { .. }));
+        wait_for(|| matches!(w.shared.status(), Status::Streaming { width: 320, .. }));
         assert!(matches!(
             w.shared.status(),
             Status::Streaming {
