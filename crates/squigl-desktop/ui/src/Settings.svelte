@@ -1,8 +1,21 @@
 <script lang="ts">
   // The settings dialog: colours and their adjustments, the view, the app's look,
-  // and the keyboard. Sliders preview as they move and save when let go; every
-  // other control saves at once.
-  import { dispatch, type Config, type DisplayMode, type SpeechSlice, type Theme, type VoiceInfo } from "./lib/engine";
+  // the reading models, what they are asked, the block finder, and the keyboard.
+  // Sliders preview as they move and save when let go; a text or number field
+  // saves when it is left or Enter is pressed; every other control saves at once.
+  import {
+    defaultPrompts,
+    dispatch,
+    type BackendConfig,
+    type Config,
+    type DisplayMode,
+    type LocalDevice,
+    type PromptsConfig,
+    type SpeechSlice,
+    type Theme,
+    type VoiceInfo,
+  } from "./lib/engine";
+  import { bounded, DEVICES, fresh, kindLabel, KINDS, moved, removed, replaced, type Kind } from "./lib/backends";
   import { MODES } from "./lib/modes";
   import { ACTIONS, keyFor, keyLabel, rebind, type Action } from "./lib/shortcuts";
 
@@ -78,6 +91,53 @@
   function ui<K extends keyof Config["ui"]>(key: K, value: Config["ui"][K]): Config {
     return { ...config, ui: { ...config.ui, [key]: value } };
   }
+
+  function layout<K extends keyof Config["layout"]>(key: K, value: Config["layout"][K]): Config {
+    return { ...config, layout: { ...config.layout, [key]: value } };
+  }
+
+  // The reading models. One edit is one save: the engine keeps the models an
+  // edit leaves alone and rebuilds only the one that changed.
+  const backends = (list: BackendConfig[]): Config => ({ ...config, backends: list });
+
+  function edit(index: number, change: Partial<BackendConfig>) {
+    const next = { ...config.backends[index], ...change } as BackendConfig;
+    save(backends(replaced(config.backends, index, next)));
+  }
+
+  function add(kind: Kind) {
+    save(backends([...config.backends, fresh(kind)]));
+    onnotice(`Added: ${kindLabel(kind)}`);
+  }
+
+  function remove(index: number) {
+    const name = config.backends[index]?.name ?? "";
+    save(backends(removed(config.backends, index)));
+    onnotice(`Removed: ${name}`);
+  }
+
+  function move(index: number, to: number) {
+    const name = config.backends[index]?.name ?? "";
+    save(backends(moved(config.backends, index, to)));
+    onnotice(`${name}: now number ${to + 1} of ${config.backends.length}`);
+  }
+
+  // What "reset" goes back to; asked for once, when the dialog first opens.
+  let shipped = $state<PromptsConfig | null>(null);
+  $effect(() => {
+    if (open && !shipped) defaultPrompts().then((p) => (shipped = p), () => {});
+  });
+
+  const PROMPTS: [keyof PromptsConfig, string][] = [
+    ["crop", "For a boxed region"],
+    ["formula", "For a block found to be a formula"],
+    ["page", "For a whole page"],
+  ];
+
+  const prompt = (key: keyof PromptsConfig, value: string): Config => ({
+    ...config,
+    prompts: { ...config.prompts, [key]: value },
+  });
 
   const hex = (c: [number, number, number]) =>
     "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
@@ -276,6 +336,272 @@
       />
       <output>{config.ui.reading_size} pt</output>
     </label>
+    <label>
+      Sure of a word from
+      <input
+        type="range"
+        min="0.5"
+        max="1"
+        step="0.01"
+        value={config.ui.steady_threshold}
+        aria-valuetext={config.ui.steady_threshold.toFixed(2)}
+        aria-describedby="sure-note"
+        oninput={(e) => preview(ui("steady_threshold", Number(e.currentTarget.value)))}
+        onchange={(e) => save(ui("steady_threshold", Number(e.currentTarget.value)))}
+      />
+      <output>{config.ui.steady_threshold.toFixed(2)}</output>
+    </label>
+    <label>
+      Hesitant about a word below
+      <input
+        type="range"
+        min="0"
+        max="0.9"
+        step="0.01"
+        value={config.ui.wavering_threshold}
+        aria-valuetext={config.ui.wavering_threshold.toFixed(2)}
+        aria-describedby="sure-note"
+        oninput={(e) => preview(ui("wavering_threshold", Number(e.currentTarget.value)))}
+        onchange={(e) => save(ui("wavering_threshold", Number(e.currentTarget.value)))}
+      />
+      <output>{config.ui.wavering_threshold.toFixed(2)}</output>
+    </label>
+    <p class="note" id="sure-note">
+      How likely the model thought a word. Between the two it is marked as wavering.
+    </p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Reading models</legend>
+    <p class="note">
+      The first is the one in use when squigl starts. Each reads on its own: readings are
+      never merged across models.
+    </p>
+    {#each config.backends as b, i (i)}
+      <fieldset class="model">
+        <legend>{i + 1}. {b.name} <span class="kind">({kindLabel(b.kind)})</span></legend>
+        <label>
+          Name
+          <input
+            type="text"
+            value={b.name}
+            onchange={(e) => edit(i, { name: e.currentTarget.value })}
+          />
+        </label>
+        {#if b.kind === "open-ai"}
+          <label>
+            Address
+            <input
+              type="url"
+              value={b.base_url}
+              placeholder="https://api.openai.com/v1"
+              aria-describedby="address-note-{i}"
+              onchange={(e) => edit(i, { base_url: e.currentTarget.value.trim() })}
+            />
+          </label>
+          <p class="note" id="address-note-{i}">Everything before /chat/completions.</p>
+          <label>
+            Model
+            <input
+              type="text"
+              value={b.model}
+              onchange={(e) => edit(i, { model: e.currentTarget.value.trim() })}
+            />
+          </label>
+          <label>
+            Key
+            <input
+              type="password"
+              autocomplete="off"
+              value={b.api_key ?? ""}
+              placeholder="none"
+              onchange={(e) => edit(i, { api_key: e.currentTarget.value || null })}
+            />
+          </label>
+          <label>
+            Times to ask
+            <input
+              type="number"
+              min="1"
+              max="16"
+              value={b.samples}
+              onchange={(e) => edit(i, { samples: bounded(e.currentTarget.value, 1, 16, b.samples) })}
+            />
+          </label>
+          <label>
+            Temperature
+            <input
+              type="number"
+              min="0"
+              max="2"
+              step="0.05"
+              value={b.temperature}
+              onchange={(e) =>
+                edit(i, { temperature: bounded(e.currentTarget.value, 0, 2, b.temperature, false) })}
+            />
+          </label>
+          <label>
+            Longest reading, in tokens
+            <input
+              type="number"
+              min="16"
+              max="32768"
+              value={b.max_tokens}
+              onchange={(e) =>
+                edit(i, { max_tokens: bounded(e.currentTarget.value, 16, 32768, b.max_tokens) })}
+            />
+          </label>
+        {:else if b.kind === "hint-api"}
+          <label>
+            Address
+            <input
+              type="url"
+              value={b.base_url}
+              placeholder="http://127.0.0.1:8093"
+              onchange={(e) => edit(i, { base_url: e.currentTarget.value.trim() })}
+            />
+          </label>
+          <label>
+            Member
+            <input
+              type="text"
+              value={b.member}
+              onchange={(e) => edit(i, { member: e.currentTarget.value.trim() })}
+            />
+          </label>
+          <label>
+            Times to ask
+            <input
+              type="number"
+              min="1"
+              max="16"
+              value={b.samples}
+              onchange={(e) => edit(i, { samples: bounded(e.currentTarget.value, 1, 16, b.samples) })}
+            />
+          </label>
+        {:else}
+          <label>
+            Runs on
+            <select
+              value={b.device}
+              onchange={(e) => edit(i, { device: e.currentTarget.value as LocalDevice })}
+            >
+              {#each DEVICES as [device, label]}
+                <option value={device}>{label}</option>
+              {/each}
+            </select>
+          </label>
+          <label>
+            Longest reading, in tokens
+            <input
+              type="number"
+              min="16"
+              max="8192"
+              value={b.max_tokens}
+              onchange={(e) =>
+                edit(i, { max_tokens: bounded(e.currentTarget.value, 16, 8192, b.max_tokens) })}
+            />
+          </label>
+          <label>
+            Most picture tokens
+            <input
+              type="number"
+              min="64"
+              max="6000"
+              value={b.max_image_tokens}
+              aria-describedby="image-note-{i}"
+              onchange={(e) =>
+                edit(i, {
+                  max_image_tokens: bounded(e.currentTarget.value, 64, 6000, b.max_image_tokens),
+                })}
+            />
+          </label>
+          <p class="note" id="image-note-{i}">
+            The picture is made smaller to fit. Above about 2048, a whole page has lost the
+            graphics card.
+          </p>
+        {/if}
+        <div class="row">
+          <button disabled={i === 0} onclick={() => move(i, i - 1)}>
+            Move up<span class="hidden">: {b.name}</span>
+          </button>
+          <button disabled={i + 1 === config.backends.length} onclick={() => move(i, i + 1)}>
+            Move down<span class="hidden">: {b.name}</span>
+          </button>
+          <button onclick={() => remove(i)}>Remove<span class="hidden">: {b.name}</span></button>
+        </div>
+      </fieldset>
+    {/each}
+    <div class="row">
+      {#each KINDS as [kind, label]}
+        <button onclick={() => add(kind)}>Add: {label}</button>
+      {/each}
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>What a model is asked</legend>
+    <p class="note">
+      Sent by the built-in model and OpenAI-compatible servers; the hint API has its own.
+      The ones squigl comes with are those every comparison of models was made with.
+    </p>
+    {#each PROMPTS as [key, label]}
+      <label class="stack">
+        {label}
+        <textarea
+          rows="3"
+          value={config.prompts[key]}
+          onchange={(e) => save(prompt(key, e.currentTarget.value))}
+        ></textarea>
+      </label>
+      {#if shipped && config.prompts[key] !== shipped[key]}
+        <div class="row">
+          <button onclick={() => save(prompt(key, shipped![key]))}>
+            Reset<span class="hidden">: {label}</span>
+          </button>
+        </div>
+      {/if}
+    {/each}
+  </fieldset>
+
+  <fieldset>
+    <legend>Block finder</legend>
+    <label>
+      <input
+        type="checkbox"
+        checked={config.layout.enabled}
+        onchange={(e) => save(layout("enabled", e.currentTarget.checked))}
+      />
+      Find the blocks of a page (PP-DocLayoutV3)
+    </label>
+    <label>
+      Runs on
+      <select
+        value={config.layout.device}
+        onchange={(e) => save(layout("device", e.currentTarget.value as LocalDevice))}
+      >
+        {#each DEVICES as [device, label]}
+          <option value={device}>{label}</option>
+        {/each}
+      </select>
+    </label>
+    <label>
+      Lowest score to keep a block
+      <input
+        type="range"
+        min="0.1"
+        max="0.9"
+        step="0.05"
+        value={config.layout.threshold}
+        aria-valuetext={config.layout.threshold.toFixed(2)}
+        aria-describedby="score-note"
+        onchange={(e) => save(layout("threshold", Number(e.currentTarget.value)))}
+      />
+      <output>{config.layout.threshold.toFixed(2)}</output>
+    </label>
+    <p class="note" id="score-note">
+      Handwriting scores lower than the printed pages the finder learnt from; 0.4 suits it.
+    </p>
   </fieldset>
 
   {#if speech?.available}
@@ -414,6 +740,49 @@
   td {
     text-align: left;
     padding: 0.2rem 0.75rem 0.2rem 0;
+  }
+  .model {
+    margin: 0;
+  }
+  button:disabled {
+    opacity: 0.5;
+  }
+  .kind {
+    font-weight: normal;
+  }
+  .row {
+    display: flex;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.3rem;
+  }
+  input[type="text"],
+  input[type="url"],
+  input[type="password"] {
+    flex: 1;
+    min-width: 12rem;
+  }
+  input[type="number"] {
+    width: 7rem;
+  }
+  input[type="text"],
+  input[type="url"],
+  input[type="password"],
+  input[type="number"],
+  textarea {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 0.1rem solid var(--edge);
+    border-radius: 0.3rem;
+    padding: 0.3rem 0.5rem;
+  }
+  textarea {
+    resize: vertical;
   }
   .note {
     margin: 0;
