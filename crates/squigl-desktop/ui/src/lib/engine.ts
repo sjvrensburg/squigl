@@ -64,6 +64,19 @@ export interface SpeechConfig {
   speak_new: boolean;
 }
 
+/** How a crop is cleaned up before it is read or shown (squigl_engine::enhance). */
+export interface EnhanceConfig {
+  mode: "off" | "auto" | "ink";
+  /** Which channel carries the ink, in `ink` mode. */
+  channel: "min" | "red" | "green" | "blue";
+  /** 0 leaves the picture as it is, 1 flattens and stretches it fully. */
+  strength: number;
+  /** The percentile made black, and the one made white. */
+  black_point: number;
+  white_point: number;
+  gamma: number;
+}
+
 /** Which device a built-in model runs on (squigl_engine::transcribe::LocalDevice). */
 export type LocalDevice = "auto" | "webgpu" | "cpu";
 
@@ -99,6 +112,7 @@ export interface PromptsConfig {
 
 /** The settings file; the page edits only these sections and sends the rest back as it came. */
 export interface Config {
+  enhance: EnhanceConfig;
   backends: BackendConfig[];
   layout: LayoutConfig;
   prompts: PromptsConfig;
