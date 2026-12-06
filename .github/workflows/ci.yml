@@ -140,6 +140,18 @@ jobs:
       - name: Test
         run: cargo test
 
+      # `squigl-cli --usb-selftest` for a Windows machine with a phone on it (no
+      # runner has one): the hardware checklist's Windows half is run with this.
+      - name: Build the CLI (Windows)
+        if: runner.os == 'Windows'
+        run: cargo build --release -p squigl-cli
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: squigl-cli-windows
+          path: target/release/squigl-cli.exe
+          if-no-files-found: error
+
   # The app (`squigl`, crates/squigl-desktop): its web UI checked, tested and built
   # (Tauri embeds the build), then the crate itself. Not in the jobs above: it is
   # not a default member.
