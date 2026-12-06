@@ -2,6 +2,7 @@
 """Spike S9: run the Windows probe in the test VM from the Linux host, in one go.
 
     vm_probe.py DIR [--list-only] [--keep-running] [--no-remove]
+    vm_probe.py DIR --selftest squigl-cli.exe      the CLI's --usb-selftest instead
 
 DIR holds `s9-aoa-host.exe` (the host built for Windows, see the README) and
 `probe.ps1`. The script starts the VM if it is off, copies both in through the QEMU
@@ -160,9 +161,17 @@ def main():
     parser.add_argument("--list-only", action="store_true", help="no phone, no changes: a rehearsal")
     parser.add_argument("--keep-running", action="store_true", help="leave the VM up afterwards")
     parser.add_argument("--no-remove", action="store_true", help="leave the spike's driver in")
+    parser.add_argument(
+        "--selftest",
+        type=pathlib.Path,
+        metavar="EXE",
+        help="run this squigl-cli.exe's --usb-selftest (with the driver in) instead of the probe",
+    )
     options = parser.parse_args()
 
     exe, script = options.dir / "s9-aoa-host.exe", options.dir / "probe.ps1"
+    if options.selftest:
+        exe = options.selftest
     for needed in (exe, script):
         if not needed.exists():
             sys.exit(f"{needed} is missing")
@@ -182,7 +191,7 @@ def main():
     handover = None
     try:
         guest.run("C:\\Windows\\System32\\cmd.exe", ["/c", "mkdir", GUEST_DIR])
-        guest.put(exe, f"{GUEST_DIR}\\s9-aoa-host.exe")
+        guest.put(exe, f"{GUEST_DIR}\\{exe.name}")
         guest.put(script, f"{GUEST_DIR}\\probe.ps1")
         print("files copied in", flush=True)
 
@@ -194,10 +203,15 @@ def main():
             handover.start()
             time.sleep(15)  # Windows meets the phone
 
-        code, out, err = guest.run(powershell, probe + (["-ListOnly"] if options.list_only else []))
+        if options.selftest:
+            mode = ["-SelfTest", f"{GUEST_DIR}\\{exe.name}"]
+        else:
+            mode = ["-ListOnly"] if options.list_only else []
+        code, out, err = guest.run(powershell, probe + mode)
         print(f"probe exit code {code}\n{out}{err}", flush=True)
         log = guest.get(f"{GUEST_DIR}\\s9-probe.log")
-        target = options.dir / ("s9-rehearsal.log" if options.list_only else "s9-probe.log")
+        name = "selftest-windows.log" if options.selftest else "s9-probe.log"
+        target = options.dir / ("s9-rehearsal.log" if options.list_only else name)
         target.write_bytes(log)
         print(f"log: {target}", flush=True)
 
