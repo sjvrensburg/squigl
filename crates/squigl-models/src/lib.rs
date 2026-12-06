@@ -1,6 +1,8 @@
-//! The bundled models: GLM-OCR as a [`Transcriber`] and PP-DocLayoutV3 as the block
-//! detector, both on ONNX Runtime. [`models`] finds or downloads their files.
+//! The bundled models: GLM-OCR as a [`Transcriber`], PP-DocLayoutV3 as the block
+//! detector and PP-DocLayoutV4's geometry head for the rectified view, all on ONNX
+//! Runtime. [`models`] finds or downloads their files.
 
+pub mod geometry;
 mod glmocr;
 pub mod kokoro;
 pub mod layout;

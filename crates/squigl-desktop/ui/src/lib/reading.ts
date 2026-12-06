@@ -126,7 +126,7 @@ export type ModelPhase =
 
 export interface ModelStatus {
   name: string;
-  kind: "transcriber" | "detector" | "voice";
+  kind: "transcriber" | "detector" | "voice" | "geometry";
   phase: ModelPhase;
 }
 

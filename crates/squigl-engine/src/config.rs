@@ -117,6 +117,28 @@ pub struct Config {
     pub speech: SpeechConfig,
     #[serde(default)]
     pub phone: PhoneConfig,
+    #[serde(default)]
+    pub rectify: RectifyConfig,
+}
+
+/// The `[rectify]` section: the picture squared up ([`crate::rectify`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RectifyConfig {
+    /// Square up a page or screen seen at an angle.
+    pub enabled: bool,
+    /// Let the gate decide whether an estimate is worth applying (confident
+    /// enough, off by two degrees or more); off, every estimate is applied.
+    pub gate: bool,
+}
+
+impl Default for RectifyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            gate: true,
+        }
+    }
 }
 
 /// The `[phone]` section: the phone on USB.
@@ -220,6 +242,7 @@ impl Default for Config {
             desktop: DesktopConfig::default(),
             speech: SpeechConfig::default(),
             phone: PhoneConfig::default(),
+            rectify: RectifyConfig::default(),
         }
     }
 }
@@ -362,6 +385,10 @@ mod tests {
             theme: Theme::HighContrastYellow,
             single_key_shortcuts: false,
             shortcuts: [("freeze".to_string(), "Enter".to_string())].into(),
+        };
+        cfg.rectify = RectifyConfig {
+            enabled: true,
+            gate: false,
         };
         cfg.speech = SpeechConfig {
             voice: Some("English (Great Britain)".into()),

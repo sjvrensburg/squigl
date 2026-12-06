@@ -123,6 +123,20 @@ pub const DOC_LAYOUT: ModelSpec = ModelSpec {
     }],
 };
 
+/// PP-DocLayoutV4's official ONNX export at a pinned revision, for its geometry
+/// head (the rectified view): the newer detector, whose sixth output says how the
+/// page lies in the picture.
+pub const PAGE_GEOMETRY: ModelSpec = ModelSpec {
+    name: "pp-doclayoutv4-onnx",
+    repo_url: "https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/resolve/70eac53301e3c064b848e7c9ec89b30a6f8d65ff",
+    files: &[ModelFile {
+        path: "inference.onnx",
+        size: 136_864_450,
+        sha256: "88729081d05408c7435a0c8766dc62f03d655767cca220bae00742e7a0cdf49a",
+        url: None,
+    }],
+};
+
 /// Kokoro-82M (onnx-community's export, fp16) with five American English voices,
 /// and what squigl-misaki needs to give it phonemes: Misaki's dictionaries (its
 /// GitHub repository, pinned) and its fallback network for other words.
@@ -194,7 +208,7 @@ pub const KOKORO: ModelSpec = ModelSpec {
 };
 
 /// Everything the `fetch_models` example fetches: the reading models, not Kokoro.
-pub const ALL: &[&ModelSpec] = &[&GLM_OCR, &DOC_LAYOUT];
+pub const ALL: &[&ModelSpec] = &[&GLM_OCR, &DOC_LAYOUT, &PAGE_GEOMETRY];
 
 /// The directories a model named `name` is searched for in, in order.
 fn candidate_dirs(name: &str) -> Vec<PathBuf> {
@@ -378,6 +392,7 @@ mod tests {
         assert_eq!(GLM_OCR.files.len(), 9);
         assert_eq!(GLM_OCR.total_size(), 658_133_292);
         assert_eq!(DOC_LAYOUT.total_size(), 130_502_049);
+        assert_eq!(PAGE_GEOMETRY.total_size(), 136_864_450);
         assert_eq!(KOKORO.total_size(), 174_958_875);
         for spec in ALL.iter().chain([&&KOKORO]) {
             assert!(spec.files.iter().all(|f| f.sha256.len() == 64));

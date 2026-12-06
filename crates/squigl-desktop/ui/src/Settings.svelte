@@ -293,6 +293,22 @@
       Reading line across the middle
     </label>
     <label>
+      <input
+        type="checkbox"
+        checked={config.rectify.enabled}
+        onchange={(e) => save({ ...config, rectify: { ...config.rectify, enabled: e.currentTarget.checked } })}
+      />
+      Square up a page or screen seen at an angle
+    </label>
+    <label>
+      <input
+        type="checkbox"
+        checked={config.rectify.gate}
+        onchange={(e) => save({ ...config, rectify: { ...config.rectify, gate: e.currentTarget.checked } })}
+      />
+      Square up only when sure of the angle, and when it is off by two degrees or more
+    </label>
+    <label>
       Magnification at start
       <input
         type="number"

@@ -46,6 +46,14 @@ PP-DocLayoutV3 (https://huggingface.co/PaddlePaddle/PP-DocLayoutV3)
   minimum-area quadrilateral) follows PaddleX's layout_analysis processors
   (https://github.com/PaddlePaddle/PaddleX, Apache-2.0).
 
+PP-DocLayoutV4 (https://huggingface.co/PaddlePaddle/PP-DocLayoutV4)
+  Copyright PaddlePaddle Authors. Apache License 2.0.
+  ONNX export: https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx (Apache-2.0).
+  Its geometry output, for the squared-up view; fetched and shipped the same way as
+  GLM-OCR. The homography and the correction gate made from it in
+  crates/squigl-rectify are a port of PaddleX's page_rectify.py
+  (https://github.com/PaddlePaddle/PaddleX, Apache-2.0).
+
 oar-ocr (https://github.com/GreatV/oar-ocr)
   Copyright Wang Xin and contributors. Apache License 2.0.
   The GLM-OCR image preprocessing ("smart resize" and patch ordering) and the

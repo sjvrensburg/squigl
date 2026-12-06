@@ -10,6 +10,8 @@ description = "Squigl's UI-independent logic: the camera worker, selection geome
 # from the outside, so any front end can sit on top of it.
 [dependencies]
 squigl-core = { path = "../squigl-core" }
+# The homography that squares a page up, and the warp (no dependencies of its own).
+squigl-rectify = { path = "../squigl-rectify" }
 anyhow.workspace = true
 log.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "webp"] }

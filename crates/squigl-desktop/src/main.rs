@@ -96,6 +96,9 @@ struct Args {
     /// was given (`dev_spoken`), in place of the system's speech.
     #[arg(long, hide = true)]
     dev_fake_voice: bool,
+    /// A page geometry model that is ready at once and always sees the same tilt.
+    #[arg(long, hide = true)]
+    dev_fake_geometry: bool,
 }
 
 /// The development aids the page acts on.
@@ -257,15 +260,51 @@ fn math_parts(text: String) -> Vec<squigl_engine::math::Part> {
 /// The backends, detector and voice: the HTTP backends always, the built-in models
 /// when built with them (prepared only on request: the person agrees to the
 /// download), the system's speech when built with it.
-fn engine_deps(fake_voice: Option<dev_voice::DevSpoken>) -> EngineDeps {
+fn engine_deps(fake_voice: Option<dev_voice::DevSpoken>, fake_geometry: bool) -> EngineDeps {
+    let models = model_deps();
     EngineDeps {
+        geometry: if fake_geometry {
+            Box::new(|_| Some(std::sync::Arc::new(DevGeometry) as _))
+        } else {
+            models.geometry
+        },
         voice: match fake_voice {
             Some(spoken) => {
                 Box::new(move |wake| Some(Box::new(dev_voice::FakeVoice::new(spoken, wake)) as _))
             }
             None => Box::new(voice),
         },
-        ..model_deps()
+        backends: models.backends,
+        detector: models.detector,
+    }
+}
+
+/// `--dev-fake-geometry`: a page geometry model that is there at once and always
+/// sees the same tilt, so the rectified view runs end to end with no download.
+struct DevGeometry;
+
+impl squigl_engine::rectify::GeometryEstimator for DevGeometry {
+    fn phase(&self) -> Option<squigl_engine::model::ModelPhase> {
+        Some(squigl_engine::model::ModelPhase::Ready {
+            device: "CPU".into(),
+        })
+    }
+
+    fn ready(&self) -> bool {
+        true
+    }
+
+    fn estimate(
+        &self,
+        _: &squigl_engine::rectify::RgbImage,
+    ) -> anyhow::Result<squigl_engine::rectify::WarpParams> {
+        Ok(squigl_engine::rectify::WarpParams {
+            roll: 6.0,
+            confidence: 0.98,
+            shear: 3.0,
+            kx: 0.2,
+            ky: 0.05,
+        })
     }
 }
 
@@ -333,6 +372,9 @@ fn model_deps() -> EngineDeps {
                         ctx,
                     )) as _
                 })
+            }),
+            geometry: Box::new(|ctx| {
+                Some(std::sync::Arc::new(squigl_models::geometry::GeometryService::new(ctx)) as _)
             }),
             voice: Box::new(|_| None),
         }
@@ -518,10 +560,11 @@ fn main() -> anyhow::Result<()> {
     // The magnifier needs no models yet; reading arrives in a later phase.
     let spoken = dev_voice::DevSpoken::default();
     let fake_voice = args.dev_fake_voice.then(|| spoken.clone());
+    let fake_geometry = args.dev_fake_geometry;
     let host = Host::start(
         config,
         stream,
-        move || engine_deps(fake_voice),
+        move || engine_deps(fake_voice, fake_geometry),
         EngineOptions {
             config_file: Some(config_file),
             ..EngineOptions::default()

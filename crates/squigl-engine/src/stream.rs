@@ -3,6 +3,7 @@
 //! the stream drops (the same policy as the `squigl-cli` CLI). Optionally tees every
 //! frame to a V4L2 device too.
 
+use crate::rectify::Rectifier;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use squigl_core::accessory::{
@@ -210,8 +211,16 @@ pub struct Shared {
     stop: AtomicBool,
     restart: AtomicBool,
     frames: AtomicU64,
-    /// The newest frame and its number (the `frames` count when it arrived).
+    /// The newest frame and its number (the `frames` count when it arrived), as it
+    /// is shown: squared up when the rectified view has a transform.
     latest: Mutex<Option<(u64, Arc<YuvFrame>)>>,
+    /// The newest frame as the source gave it. Held while `latest` is made from it,
+    /// so a frame and a [`republish`](Self::republish) cannot overtake each other.
+    raw: Mutex<Option<Arc<YuvFrame>>>,
+    /// The rectified view ([`crate::rectify`]).
+    rectifier: Rectifier,
+    /// The source sends one frame and no more (an image).
+    still: AtomicBool,
     status: Mutex<Status>,
     /// Bumped on every status change, so a watcher can tell without comparing.
     status_changes: AtomicU64,
@@ -249,6 +258,39 @@ impl Shared {
     /// worker's life).
     pub fn latest_numbered(&self) -> Option<(u64, Arc<YuvFrame>)> {
         self.latest.lock().unwrap().clone()
+    }
+
+    /// The rectified view's state: what frames go through before they are shown.
+    pub fn rectifier(&self) -> &Rectifier {
+        &self.rectifier
+    }
+
+    /// The newest frame as the source gave it, before any squaring up.
+    pub fn latest_raw(&self) -> Option<Arc<YuvFrame>> {
+        self.raw.lock().unwrap().clone()
+    }
+
+    /// Shows the newest raw frame again, as the rectified view now has it: for when
+    /// that changed and the source may not send another frame (an image) or soon.
+    /// The frame gets a new number. Returns whether there was one.
+    pub fn republish(&self) -> bool {
+        let raw = self.raw.lock().unwrap();
+        let Some(frame) = raw.as_ref() else {
+            return false;
+        };
+        self.publish(frame);
+        true
+    }
+
+    /// Puts `raw` (the caller holds the raw frame's lock) up as the newest frame.
+    fn publish(&self, raw: &Arc<YuvFrame>) {
+        let still = self.still.load(Ordering::Relaxed);
+        let shown = match self.rectifier.apply(raw, still) {
+            Some(squared) => Arc::new(squared),
+            None => Arc::clone(raw),
+        };
+        let number = self.frames.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.latest.lock().unwrap() = Some((number, shown));
     }
 
     /// How many times the status has changed; a different number means
@@ -442,6 +484,9 @@ impl Shared {
             restart: AtomicBool::new(false),
             frames: AtomicU64::new(0),
             latest: Mutex::new(None),
+            raw: Mutex::new(None),
+            rectifier: Rectifier::new(),
+            still: AtomicBool::new(false),
             status_changes: AtomicU64::new(0),
             status: Mutex::new(Status::Connecting),
             config: Mutex::new(config),
@@ -584,6 +629,10 @@ fn run_session(
     let session_stop = AtomicBool::new(false);
     let session_stop = &session_stop;
     let frames_before = shared.frames();
+    shared.still.store(
+        matches!(config.source, SourceSpec::Image(_)),
+        Ordering::Relaxed,
+    );
     let result = match &config.source {
         SourceSpec::Replay(path) => {
             let mut replay = Replay::open(path, config.options.decoder)?.looping(true);
@@ -819,8 +868,11 @@ fn deliver(
 ) -> squigl_core::Result<()> {
     // A copy per frame (12 MB at 4K, well under a millisecond) keeps the decoder
     // free to overwrite its buffers while the UI reads this one.
-    let number = shared.frames.fetch_add(1, Ordering::Relaxed) + 1;
-    *shared.latest.lock().unwrap() = Some((number, Arc::new(frame.clone())));
+    {
+        let mut raw = shared.raw.lock().unwrap();
+        let frame = raw.insert(Arc::new(frame.clone()));
+        shared.publish(frame);
+    }
     if let Some(sink) = tee.as_mut() {
         sink.frame(frame)?;
     }

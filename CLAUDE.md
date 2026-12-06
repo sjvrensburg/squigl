@@ -26,6 +26,8 @@ cargo test                             # unit tests (the default members: all bu
 cargo test -p squigl-core accessory::wire::tests::the_layout_is_what_the_app_writes   # single test
 (cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug)   # the phone's app (JDK 21, Android SDK 36)
 cargo test -p squigl-models --release glmocr_handwriting -- --ignored --nocapture   # GLM-OCR vs recorded readings; run after an ort bump
+cargo test -p squigl-models --release geometry -- --include-ignored --nocapture   # the page geometry model on an off-axis frame (downloads 137 MB unless found)
+cargo run --release -p squigl-models --example rectify -- FRAME... OUT.png   # square a still up (lectern's command)
 cargo clippy --all-targets [--features ffmpeg]
 cargo fmt --all -- --check             # CI enforces this and clippy -D warnings, both feature sets
 (cd crates/squigl-desktop/ui && npm ci && npm run check && npm test && npm run build)   # the app's web UI, first
@@ -143,7 +145,8 @@ across sessions; a Stop on the phone ends it), `--list-sizes`, `--camera`,
 `--resolution max` and the self-test (`usb.rs`). `contrib/` has boot-time loopback
 config, the udev rule and a systemd user unit.
 
-`crates/squigl-engine` is the app's UI-independent half -- no UI toolkit and no ONNX
+`crates/squigl-rectify` is the geometry of squaring a page up (see "The squared-up
+view" below). `crates/squigl-engine` is the app's UI-independent half -- no UI toolkit and no ONNX
 Runtime (`cargo tree -p squigl-engine` must show none: the built-in models implement
 its traits from outside, so another front end could sit on it).
 `engine.rs` is its API: `Engine::new(config, stream, EngineDeps { backends, detector },
@@ -427,6 +430,48 @@ the WebGPU provider is a separate `libwebgpu_dawn.so` that lands next to the bin
 found via the `$ORIGIN` rpath from `build.rs`. Without `local-model` the app builds
 without any of this. `XDG_CONFIG_HOME` (or `--dev-config FILE`) points it at a scratch
 settings file.
+
+### The squared-up view (lectern's rectified view)
+
+`docs/rectified-view.md` is the description, `docs/rectify-findings.md` what lectern
+measured. `crates/squigl-rectify` (no dependencies; lectern's `lectern-geometry`):
+`WarpParams` (the model's roll, quarter-turn confidence, shear, kx, ky),
+`rectifying_homography` and `plan`/`Gate`/`Correction` (ports of PaddleX's
+`page_rectify.py`, pinned to its numbers by the tests), `Calibration` (the median of a
+run of estimates), `fit_output`, `warp_rgb8`, `warp_i420` (bilinear per plane, the
+chroma homography conjugated for its half-size grid, rows over up to eight scoped
+threads) and `Homography::from_points`. The engine's `rectify.rs`: the
+`GeometryEstimator` trait (in `EngineDeps::geometry`) and the `Rectifier` that
+`stream::Shared` owns -- `deliver` keeps the raw frame and publishes
+`Rectifier::apply(raw, still)` of it, so `latest`, a capture, the blocks, a read and
+`displayed_pixel` are all of the squared-up frame and none of them knows; the V4L2
+tee gets the raw one. Calibrating, `apply` offers the frame to the rectifier's own
+thread (a mailbox of one) and passes it as it is; `SAMPLES` (20) estimates over
+`MIN_TIME` (1 s) -- one for a still image -- lock their median, `State::resolve` plans
+and fits it, and the model rests. Another frame size, `recalibrate` (another source or
+camera, `Command::Recalibrate`) or turning it on start over. `generation()` moves
+whenever `apply` would treat a frame differently: `Engine::follow_rectifier` then
+calls `Shared::republish` (an image sends no second frame; raw and shown are swapped
+under the raw frame's lock so a frame and a republish cannot overtake each other) and
+drops the selection. Corners by hand (`Command::EditCorners` shows the raw picture,
+`SetCorners` takes them in its view space; `corners_to_source` undoes the rotation
+and reorders them so the turned view comes out upright) replace the estimate and
+crop; as editing begins the rectifier guesses them with `find_bright_quad` (`find.rs`:
+Otsu, the largest bright region, its hull, the tightest four-sided wrap; offered at a
+fit of 0.9 or more as the slice's `suggested`, where the handles then start).
+`[rectify]` has `enabled` and `gate`; `Command::SetRectify` saves it. The
+model is squigl-models' `geometry.rs` (`GeometryService`, `models::PAGE_GEOMETRY`):
+PaddlePaddle's official PP-DocLayoutV4 export, fed as V3 is, read at `fetch_name_5`,
+on the CPU outside `RUNTIME` (lectern saw a wrong roll from WebGPU), about 180 ms an
+estimate; `ModelKind::Geometry` in the models slice, prepared by the engine itself
+when it is on disk and wanted, downloaded only on the person's yes. In the app:
+`SquareUp.svelte` (the bar: status, download, Look again, corners), `Corners.svelte`
+(four handles, pointer or arrow keys, which stop the event so the picture does not
+pan), `lib/squareup.ts` (the wording, `usable`: clockwise without dents), keys `k`,
+`K`, `c`; `--dev-fake-geometry` is a model that is ready at once and sees one tilt
+(the e2e suite "squaring up"). `main` is a flex column now, since the bar comes and
+goes, and `fetchFrame` sizes the canvas itself before asking: WebKitGTK does not run
+the ResizeObserver for a window that is not being drawn.
 
 ### The accessory link (the phone over USB)
 

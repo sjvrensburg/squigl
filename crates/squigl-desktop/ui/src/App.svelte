@@ -16,6 +16,7 @@
     type DisplayMode,
     type SourceSpec,
     type Event,
+    type Quad,
     type ReadingSlice,
     type SpeechSlice,
     type VoiceInfo,
@@ -32,7 +33,10 @@
   import { Renderer2D } from "./lib/renderer2d";
   import { keyFor, keyLabel, table, type Action } from "./lib/shortcuts";
   import { pan, turn, zoom, type View } from "./lib/viewport";
+  import { startCorners, usable, type RectifySlice } from "./lib/squareup";
   import Connection from "./Connection.svelte";
+  import Corners from "./Corners.svelte";
+  import SquareUp from "./SquareUp.svelte";
   import Overlay from "./Overlay.svelte";
   import Reading from "./Reading.svelte";
   import Settings from "./Settings.svelte";
@@ -49,6 +53,7 @@
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import Save from "@lucide/svelte/icons/save";
+  import Scan from "@lucide/svelte/icons/scan";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import Smartphone from "@lucide/svelte/icons/smartphone";
   import SwitchCamera from "@lucide/svelte/icons/switch-camera";
@@ -65,6 +70,9 @@
   let blocks = $state<BlocksSlice | null>(null);
   let reading = $state<ReadingSlice | null>(null);
   let speech = $state<SpeechSlice | null>(null);
+  // The picture squared up, and the corners being set by hand while that is on.
+  let rectify = $state<RectifySlice | null>(null);
+  let cornerDraft = $state<Quad | null>(null);
   let voices = $state.raw<VoiceInfo[]>([]);
   let models = $state<ModelStatus[]>([]);
   // This list's results, as the engine appends them (it says when it empties it).
@@ -147,6 +155,16 @@
     }
   });
 
+  // Setting the corners starts from the ones set before, else the engine's guess,
+  // else just inside the picture; the draft goes when the setting is over.
+  $effect(() => {
+    if (rectify?.state.kind !== "editing") {
+      cornerDraft = null;
+    } else if (!cornerDraft && capture?.view) {
+      cornerDraft = rectify.corners ?? rectify.suggested ?? startCorners(capture.view);
+    }
+  });
+
   $effect(() => {
     document.documentElement.dataset.theme = config?.desktop.theme ?? "dark";
   });
@@ -171,6 +189,17 @@
       return;
     }
     wanted = false;
+    // A layout change the observer was not told of (WebKitGTK skips it for a window
+    // that is not being drawn): the canvas takes its place's size before a frame is
+    // asked for it.
+    const [w, h] = [
+      Math.round(canvas.clientWidth * window.devicePixelRatio),
+      Math.round(canvas.clientHeight * window.devicePixelRatio),
+    ];
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
     try {
       const asked = performance.now();
       const frame = await client.request(viewport(), renderer.wantsLumaOnly ? "luma" : "yuv420");
@@ -219,6 +248,9 @@
         break;
       case "speech":
         speech = event.data.value;
+        break;
+      case "rectify":
+        rectify = event.data.value;
         break;
       case "voices":
         voices = event.data.value.voices;
@@ -321,6 +353,16 @@
     } catch (e) {
       say(String(e));
     }
+  }
+
+  async function toggleSquareUp() {
+    const on = !(rectify?.enabled ?? false);
+    await command({ type: "set-rectify", on });
+    say(on ? "Squaring up" : "Squaring up off");
+  }
+
+  async function useCorners() {
+    if (cornerDraft) await command({ type: "set-corners", corners: cornerDraft });
   }
 
   async function toggleBlocks() {
@@ -519,7 +561,15 @@
         // Escape leaves what is in the way first: the readings-only view, the brush.
         if (readingOnly) return toggleReadingOnly();
         if (erasing) return toggleErasing();
+        if (rectify?.state.kind === "editing") return command({ type: "edit-corners", on: false });
         return command({ type: "set-selection", selection: null });
+      case "square-up":
+        return void toggleSquareUp();
+      case "square-up-again":
+        return command({ type: "recalibrate" });
+      case "set-corners":
+        if (!rectify?.enabled) return;
+        return command({ type: "edit-corners", on: rectify.state.kind !== "editing" });
       case "save-picture":
         return void savePicture();
       case "fullscreen":
@@ -786,6 +836,10 @@
         <Smartphone class="icon" /><span class="long">Use phone</span>
       </button>
     {/if}
+    <button onclick={toggleSquareUp} aria-pressed={rectify?.enabled ?? false}>
+      <Scan class="icon" /><span class="long">Square up</span>
+      <kbd>{shortcut("square-up")}</kbd>
+    </button>
     {#if models.some((m) => m.kind === "detector")}
       <button onclick={toggleBlocks} aria-pressed={blocks?.enabled ?? false}>
         <LayoutPanelTop class="icon" /><span class="long">Blocks</span>
@@ -810,9 +864,29 @@
     </button>
   </header>
 
+  {#if rectify?.enabled && !readingOnly}
+    <SquareUp
+      {rectify}
+      model={models.find((m) => m.kind === "geometry") ?? null}
+      usable={cornerDraft ? usable(cornerDraft) : false}
+      again={shortcut("square-up-again")}
+      run={command}
+      onuse={useCorners}
+    />
+  {/if}
   <div class="workspace" class:with-reading={readingOpen} class:reading-only={readingOnly}>
   <div class="picture">
     <canvas bind:this={canvas} tabindex="0" aria-label="Magnified camera picture"></canvas>
+    {#if cornerDraft}
+      <Corners
+        placement={shown?.placement ?? null}
+        view={capture?.view ?? null}
+        dpr={window.devicePixelRatio}
+        corners={cornerDraft}
+        usable={usable(cornerDraft)}
+        onchange={(c) => (cornerDraft = c)}
+      />
+    {:else}
     <Overlay
       placement={shown?.placement ?? null}
       view={capture?.view ?? null}
@@ -824,6 +898,7 @@
       spoken={speech?.speaking ? (results[speech.speaking.result]?.selection ?? null) : null}
       onnotice={say}
     />
+    {/if}
     {#if config?.magnifier.reading_line}
       <div class="reading-line" aria-hidden="true"></div>
     {/if}
@@ -920,8 +995,10 @@
     font: 1.125rem/1.4 system-ui, sans-serif;
   }
   main {
-    display: grid;
-    grid-template-rows: auto 1fr auto;
+    /* The toolbar, the squaring-up bar when it is there, the picture (which takes
+       what is left), the status. */
+    display: flex;
+    flex-direction: column;
     height: 100vh;
   }
   header,
@@ -986,6 +1063,8 @@
   .workspace {
     display: grid;
     grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr);
+    flex: 1 1 0;
     min-height: 0;
   }
   /* The readings beside the picture, or under it in a narrow window. */
