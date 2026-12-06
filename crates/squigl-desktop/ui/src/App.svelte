@@ -49,6 +49,7 @@
   import QrCode from "@lucide/svelte/icons/qr-code";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
+  import Save from "@lucide/svelte/icons/save";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import Smartphone from "@lucide/svelte/icons/smartphone";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
@@ -434,6 +435,15 @@
     "pan-down": [0, 0.1],
   };
 
+  /** The box (or, with none, the whole picture) at the camera's own pixels, as a PNG. */
+  async function savePicture() {
+    try {
+      await dispatch({ type: "save", dir: await invoke<string>("save_dir") });
+    } catch (e) {
+      say(`Could not save the picture: ${e}`);
+    }
+  }
+
   function run(action: Action) {
     const step = 0.25;
     switch (action) {
@@ -511,6 +521,8 @@
         if (readingOnly) return toggleReadingOnly();
         if (erasing) return toggleErasing();
         return command({ type: "set-selection", selection: null });
+      case "save-picture":
+        return void savePicture();
       case "fullscreen":
         return toggleFullscreen();
       case "settings":
@@ -770,6 +782,10 @@
     <button onclick={() => (readingOpen = !readingOpen)} aria-pressed={readingOpen}>
       <BookOpenText class="icon" /><span class="long">Reading</span>
       <kbd>{shortcut("reading-pane")}</kbd>
+    </button>
+    <button onclick={savePicture}>
+      <Save class="icon" /><span class="long">Save picture</span>
+      <kbd>{shortcut("save-picture")}</kbd>
     </button>
     <button onclick={() => (pairOpen = true)}>
       <QrCode class="icon" /><span class="long">Pair phone</span>

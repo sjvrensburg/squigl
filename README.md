@@ -3,17 +3,26 @@
 [![CI](https://github.com/sjvrensburg/squigl/actions/workflows/ci.yml/badge.svg)](https://github.com/sjvrensburg/squigl/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Use an Android phone as a document camera on Linux, without the full `scrcpy` client:
+Use an Android phone as a document camera and magnifier, without the full `scrcpy`
+client:
 
-- **`squigl`** -- a desktop document-camera window: live view, the phone's own zoom,
-  a drag-to-zoom region, capture, save, and handwriting transcription with a built-in
-  model (GLM-OCR on your GPU) or any OpenAI-compatible vision endpoint.
+- **`squigl`** -- the desktop app: the phone's picture magnified, in colours that suit
+  your eyes, with a reading line; a box to read handwriting from, with a built-in model
+  (GLM-OCR on your GPU) or any OpenAI-compatible vision endpoint; the reading shown
+  large, maths typeset, and read aloud.
 - **`squigl-cli`** -- a headless CLI that streams the phone's camera into a V4L2
   (`/dev/videoN`) device, so browsers, OBS and any webcam app can use it too.
 - **`squigl-core`** (`crates/squigl-core`) -- the Rust library both are built on, and
   **`squigl-v4l2`** -- its Linux-only V4L2 output.
 
-Linux only (V4L2 is Linux; the GUI is Linux-first). Android 12+ on the phone.
+The app runs on Linux, Windows and macOS; the CLI is Linux only (V4L2). Android 12+ on
+the phone.
+
+> **In transition.** `main` is being restructured (see `docs/roadmap.md`, spike S9):
+> the egui window of 0.10 is gone and the Tauri app is now `squigl`; the phone link is
+> moving from ADB and Wi-Fi pairing to USB accessory mode with a companion Android app;
+> installers come after that. Until then the last release, 0.10, is the one to install,
+> and what follows describes `main` built from source.
 
 ## How it works
 
@@ -51,9 +60,12 @@ mirroring, audio, or input control.
 - Optional, for the `ffmpeg` feature: libavcodec/libavutil development headers from a
   *full* FFmpeg (on Fedora that's RPM Fusion's `ffmpeg-devel`; `ffmpeg-free` lacks the
   native `h264` decoder).
-- Optional, for GPU acceleration of the GUI's built-in models: Vulkan drivers (e.g.
+- Optional, for GPU acceleration of the app's built-in models: Vulkan drivers (e.g.
   `mesa-vulkan-drivers`, or your GPU vendor's package). Not required -- without them
   the models still work, just on the CPU (see Status/caveats).
+- For the app on Linux: WebKitGTK 4.1 (`libwebkit2gtk-4.1`), and for reading aloud
+  speech-dispatcher and ALSA. Windows uses WebView2 (part of Windows 11), macOS its own
+  web view.
 
 **On a machine you don't fully control** (a managed/corporate laptop), two things can
 block setup before you even reach the app, and are worth checking first:
@@ -70,35 +82,37 @@ block setup before you even reach the app, and are worth checking first:
 
 ## Install
 
-**AppImage** (x86_64 Linux with glibc 2.38 or newer -- Ubuntu 24.04, Fedora 39, Debian
-13 and later -- and a CPU with AVX2, both requirements of the built-in models' prebuilt
-ONNX Runtime; `adb` installed): download `squigl-<version>-x86_64.AppImage` from the
-[releases page](https://github.com/sjvrensburg/squigl/releases), `chmod +x`,
-run. It carries the GUI, the CLI and the GPU provider; the built-in models (~780 MB)
-are fetched on first use into `~/.cache/squigl/models/`, or extract
-`squigl-models-<version>.tar.gz` next to the AppImage (a `models/` directory beside it)
-to have them offline. A desktop entry and icon are in `contrib/appimage/` (or let an
-AppImage launcher such as AppImageLauncher integrate it).
-
-**Release archive** (same requirements): `squigl-<version>-x86_64-linux.tar.gz` contains
-`squigl`, `squigl-cli`, the `libwebgpu_dawn.so` the GUI's GPU path needs (found next to
-the binary), and `contrib/`. Extract `squigl-models-<version>.tar.gz` into the same
-directory for the models offline (`models/` beside the binaries). `SHA256SUMS.txt`
-covers everything. `contrib/appimage/build.sh` builds the AppImage from a release build.
+**Release archive** (x86_64 Linux with glibc 2.38 or newer -- Ubuntu 24.04, Fedora 39,
+Debian 13 and later -- and a CPU with AVX2, both requirements of the built-in models'
+prebuilt ONNX Runtime): `squigl-<version>-x86_64-linux.tar.gz` from the
+[releases page](https://github.com/sjvrensburg/squigl/releases) contains `squigl`,
+`squigl-cli`, the `libwebgpu_dawn.so` the GPU path needs (found next to the binary),
+and `contrib/`. The built-in models (~780 MB) are fetched when you first ask for them,
+into `~/.cache/squigl/models/`; or extract `squigl-models-<version>.tar.gz` into the
+same directory to have them offline (`models/` beside the binaries). `SHA256SUMS.txt`
+covers everything.
 
 **From source**:
 
 ```
-cargo build --release                      # or: cargo build --release --features ffmpeg
+(cd crates/squigl-desktop/ui && npm ci && npm run build)   # the app's web UI, embedded in the binary
+cargo build --release -p squigl-desktop                   # the app: target/release/squigl
+cargo build --release                                     # the CLI and the libraries (add --features ffmpeg)
 ```
 
-needs a Rust toolchain, `nasm` (OpenH264 assembly), `libclang` (bindgen for the V4L2
-bindings), and for the GUI `libxkbcommon` and `libwayland` development files. The first
-build downloads the pinned `scrcpy-server` jar and (for the GUI) prebuilt ONNX Runtime
-binaries; `cargo build --release -p squigl-egui --no-default-features` skips the latter,
-the built-in models and the Typst typesetting. `squigl --fetch-model DIR` downloads the models into `DIR/` with
-checksum verification, for machines that will be offline (set `HF_TOKEN` to a Hugging
-Face token if anonymous downloads are being rate-limited; the files are public).
+needs a Rust toolchain, `nasm` (OpenH264 assembly; without it decoding is slower) and
+`libclang` (bindgen for the V4L2 bindings); for the app also Node 22 and, on Linux, the
+development files of WebKitGTK 4.1, libsoup 3, librsvg, libxdo, speech-dispatcher and
+ALSA (`libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev
+libxdo-dev libspeechd-dev libasound2-dev` on Debian and Ubuntu); on Windows the Visual
+Studio 2026 C++ Build Tools. The first build downloads the pinned `scrcpy-server` jar
+and prebuilt ONNX Runtime binaries; `cargo build --release -p squigl-desktop
+--no-default-features --features custom-protocol` builds the app without the built-in
+models and without reading aloud.
+`cargo run --release -p squigl-models --example fetch_models -- DIR` downloads the
+models into `DIR/` with checksum verification, for machines that will be offline (set
+`HF_TOKEN` to a Hugging Face token if anonymous downloads are being rate-limited; the
+files are public).
 
 ## Usage
 
@@ -142,110 +156,98 @@ Sizes that aren't a multiple of 8 in both dimensions (e.g. 4000x2250) are listed
 phone but unusable: scrcpy rounds them for the encoder and the camera then refuses the
 rounded size. `--list-sizes` marks these; `--resolution max` skips them.
 
-### Desktop window (`squigl`)
+### The app (`squigl`)
 
-`squigl` is a document-camera window over the same pipeline, with no V4L2 device
-needed: a live view, a drag-to-select region shown at native pixels beside it (that
-*is* the zoom), Capture to freeze the frame, and Save PNG for the region or the whole
-frame at full resolution.
+`squigl` shows the phone's picture in a window, with no V4L2 device needed.
 
 ```
-./target/release/squigl --rotate 270           # phone on a stand, mounted sideways
-./target/release/squigl --device /dev/video10  # also feed the loopback device
-./target/release/squigl --zoom 2               # start at 2x
+./target/release/squigl                        # the phone on USB
+./target/release/squigl --device /dev/video10  # also feed the loopback device (Linux)
 ./target/release/squigl --open scan.jpg        # a scanned or photographed page, no phone
+./target/release/squigl --replay desk.sqrec    # a recording (see below)
 ```
 
-**Open an image** instead of the phone with `--open FILE`, or drop a file on the window
-(PNG, JPEG, TIFF or WebP; a phone photo is turned upright by its EXIF orientation).
-Everything else -- boxes, blocks, erasing, reading -- works on it as on a capture.
-**Use phone** in the toolbar goes back to the camera. Dropping a `.sqrec` recording
-plays it instead (see below).
+When no phone can be reached the window says why in plain words -- no `adb`, no phone,
+USB debugging not yet allowed, the camera in use -- with what to do about it, and
+offers to open an image instead. **Open image…**, pasting a picture, or dropping a
+file on the window (PNG, JPEG, TIFF or WebP; a phone photo is turned upright by its
+EXIF orientation) shows that instead of the phone; dropping a `.sqrec` plays it. **Use
+phone** goes back to the camera. **Pair phone** shows a QR code for a phone on the
+same network to stream from its browser, with no cable and no app (`docs/pairing.md`).
 
-When the phone reports a zoom range for the camera, the toolbar has a **Zoom** slider
-and a **Torch** toggle that act live through scrcpy's control channel (the phone's own
-zoom, in x1.0625 steps -- not a crop of the stream).
+**Looking.** Freeze the picture (`Space`), rotate it (`R`, `Shift+R`), magnify (`+`,
+`-`, `0` for the whole picture; the arrows move), and change the colours (`M`): as the
+camera has it, grey, or ink and paper in two colours of your choosing -- black on
+yellow, white on black -- with contrast, brightness and a hard two-colour cut-off in
+**Settings** (`,`). A reading line (`L`) can be laid across the picture. When the
+camera reports them, its own zoom (`[`, `]`) and torch (`T`) are in the toolbar. **Save
+picture** (`W`) writes the box, or the whole picture when there is none, at the
+camera's own pixels to `~/Pictures/squigl/`.
 
-**Read it** sends the box (or the whole page) to a transcription backend and lists
-every distinct answer with how many samples gave it -- several readings are shown as
-several readings, never merged, and an empty answer is reported, not hidden. Readings
-are shown **typeset**: the LaTeX the models write for maths (`$\hat{y}_i \neq y_i$`)
-is converted to Typst by [MiTeX](https://github.com/mitex-rs/mitex) and rendered by
-[Typst](https://typst.app) with its embedded fonts, so a formula can be checked
-against the ink at a glance; the `typeset` checkbox shows the raw text instead, `copy`
-always copies the raw text, and anything that does not convert stays text. Every
-reading of the session is kept: **history** (`H`) lists them all with the capture they
-came from, **copy all** puts the current list on the clipboard in page order, and
-**Save as Markdown** writes the session to `~/Pictures/squigl/squigl-readings-<time>.md`,
-a section per capture. **2nd opinion** (`shift+enter`) reads the same thing again with
-the next backend in the list and lists it alongside -- the two are never merged. The
-readings' text size is a Settings value (`[ui] reading_size`, points) and scales with
-the window. (The
-`math` cargo feature, on by default; about 40 MB of the binary.) Backends live in
-`~/.config/squigl/gui.toml` (written with defaults on first run) and are edited in the
-window's **Settings** (`ctrl+,`) -- an OpenAI-compatible endpoint's URL, model and API
-key go there -- along with the **prompts** sent to the OpenAI-compatible and built-in
-backends (the defaults are the ones every model comparison was made with; the hint
-API keeps the workbench's own), the block detector and the window **scale** (everything,
-readings included; `ctrl+plus` / `ctrl+minus` / `ctrl+0` change it too and the value
-is remembered):
+**Reading.** Open the Reading pane (`P`), drag a box on the picture -- or leave it
+out for the whole page -- and **Read** (`Enter`). The pane lists every distinct answer
+with how many samples gave it: several readings are shown as several readings, never
+merged, and an empty answer is reported, not hidden. Words the model was unsure of are
+underlined (dotted for wavering, wavy for hesitant) as well as tinted. The LaTeX the
+models write for maths (`$\hat{y}_i \neq y_i$`) is shown as typeset maths. **Second
+opinion** (`O`) reads the same thing again with the next model in the list and lists
+it alongside. The pane shows the box as it will be read, and how it is cleaned up
+first (off, automatic, or the ink alone from one colour channel) can be changed there.
+Each reading can be copied; the session's readings are kept in a history and can be
+saved as Markdown to `~/Pictures/squigl/`, a section per capture. `Shift+F` shows the
+readings alone, full screen.
 
-- `kind = "local"` -- the built-in model, [GLM-OCR](https://huggingface.co/zai-org/GLM-OCR)
-  (0.9B, handwriting and math) as the `onnx-community` q4f16 ONNX export, run through
-  ONNX Runtime on the GPU via WebGPU/Vulkan, falling back to CPU (`device = "auto" |
-  "webgpu" | "cpu"`). About 1 s per crop on a Radeon 8060S, 2 s on its CPU. Greedy, so
-  one reading per request. Needs the default `local-model` cargo feature.
-- `kind = "open-ai"` -- any OpenAI-compatible chat endpoint with image input
-  (llama-server, Ollama, vLLM, OpenAI); `samples > 1` asks several times at
-  `temperature` and shows the spread.
-- `kind = "hint-api"` -- halo-workbench's `/hint/read`.
-
-**Blocks** (`L`, a toggle) keeps the built-in layout model,
+**Blocks** (`B`) keeps the built-in layout model,
 [PP-DocLayoutV3](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3), running over
-the page as you aim (a few times a second live, once on a capture): every text block,
-formula, figure and so on, numbered in the reading order the model predicts, drawn on
-the preview, coloured by kind: orange for text, violet for a formula, blue for a
-figure or table, grey for page furniture. Click a block or `tab`/`shift+tab` through
-them to make it the region (it follows the block as you aim until you adjust it), then
-drag its corners if the model's box is not quite what you want. A formula block is read
-with its own prompt (asking for LaTeX; new, and not part of the model comparison the
-other two prompts come from -- adjust it in Settings). **Read all
-blocks** (`ctrl+enter`) reads them one after the other and lists the readings in page
-order. The model predicts multi-point boxes, so on a curved or tilted page a block is a
-quadrilateral, not a rectangle; such a block is perspective-rectified before it is
-shown and read. About 0.1 s on the GPU, 0.3 s on the CPU. `[layout]` in `gui.toml`
-turns it off, picks the device, and sets the score threshold (0.4: handwriting scores
-lower than the printed pages it was trained on).
+the page as you aim: every text block, formula, figure and so on, outlined by kind in
+colour and dash pattern. Click a block, or step through them with `N` and `Shift+N`,
+to make it the box, then drag its corners if the model's box is not quite what you
+want. A formula block is read with its own prompt, asking for LaTeX. **Read all** (`A`)
+reads them one after the other, in the reading order the model predicts. On a curved
+or tilted page a block is a quadrilateral, not a rectangle; it is squared up before it
+is shown and read.
+
+**Erasing.** The brush (`E`) paints over what a model should not read -- a lightly
+struck-out word it would otherwise read through -- with the paper around it; `X`
+erases the box, `U` takes a step back. Erasing a live picture freezes it; what is
+erased goes with that capture.
+
+**Reading aloud.** **Read aloud** (`S`) says the newest reading, maths in words
+(MathCAT's ClearSpeak); **Read the page aloud** (`Shift+A`) finds the blocks, reads
+each and says it as it lands. `.` pauses and goes on, `Shift+S` stops, `<` and `>`
+move a block back or on. The sentence being said is boxed in the text and its block
+outlined on the picture. The voice is the system's, or Kokoro, a natural voice squigl
+can download (about 160 MB) when you say yes.
+
+**Models.** What reads is chosen in the pane and set up in Settings, under Reading
+models (the file is `~/.config/squigl/gui.toml`, written with defaults on first run):
+
+- the built-in model, [GLM-OCR](https://huggingface.co/zai-org/GLM-OCR) (0.9B,
+  handwriting and maths) as the `onnx-community` q4f16 ONNX export, run through ONNX
+  Runtime on the GPU via WebGPU, falling back to the CPU (`device = "auto" | "webgpu" |
+  "cpu"`). About 1 s per crop on a Radeon 8060S, 2 s on its CPU. Greedy, so one reading
+  per request;
+- any OpenAI-compatible chat endpoint with image input (llama-server, Ollama, vLLM,
+  OpenAI): its URL, model and API key; `samples > 1` asks several times at
+  `temperature` and shows the spread;
+- halo-workbench's `/hint/read`.
+
+Settings also holds the prompts the models are sent (the defaults are the ones every
+model comparison was made with), the block finder's device and score threshold (0.4:
+handwriting scores lower than the printed pages it was trained on), the thresholds for
+"unsure", the reading text size, the theme and every keyboard shortcut (single-key
+shortcuts can be turned off).
 
 The built-in models' files (~658 MB for GLM-OCR, 130 MB for the layout model) are not
-inside the binary. Each is looked for in `$SQUIGL_MODEL_DIR/<name>/`, then `models/<name>/` next to the AppImage or the
-executable (how a release can ship them), then
-`~/.cache/squigl/models/<name>/` (`glm-ocr-onnx-q4f16`, `pp-doclayoutv3-onnx`); if
-none has it, it is downloaded there (or into `$SQUIGL_MODEL_DIR`, when set) on first
-run from a pinned Hugging Face revision,
-each file verified against a sha256 compiled into the app, with progress shown in the
-window. Reads and detection are refused until the model is ready.
+inside the binary, and nothing is downloaded until you agree in the pane. Each is
+looked for in `$SQUIGL_MODEL_DIR/<name>/`, then `models/<name>/` next to the executable
+(how a release can ship them), then `~/.cache/squigl/models/<name>/`
+(`glm-ocr-onnx-q4f16`, `pp-doclayoutv3-onnx`); if none has it, it is downloaded there
+(or into `$SQUIGL_MODEL_DIR`, when set) from a pinned Hugging Face revision, each file
+verified against a sha256 compiled into the app, with progress shown in the pane.
 
-Keys: `space` capture/retake, `enter` read, `L` block mode on/off, `tab`/`shift+tab`
-next/previous block, `ctrl+enter` read all blocks, `esc` clear the region (then
-retake, then leave full screen), `R`/`shift+R` rotate, `ctrl+S` save (to `~/Pictures/squigl/`, or `--save-dir`),
-`shift+enter` second opinion, `ctrl+,` settings, `H` reading history,
-`M` maximise/restore the active pane (the one last clicked), `D` detach it into its
-own window or attach it back (closing that window also re-attaches it), `F11` or `F`
-full screen (a detached pane's window on its own), `E` cycle the zoomed view's
-enhancement (its knobs fold away under the triangle beside it),
-`ctrl+plus`/`ctrl+minus`/`ctrl+0` window scale.
-Phone zoom: the slider, the wheel over the preview, `+`/`-`, `0` to reset. The
-region: drag inside it to move it, drag a corner handle to reshape it, arrow keys to
-nudge (`shift` for one pixel), `[`/`]` or the wheel over the zoomed view to shrink/grow
-it. Erasing: paint over the zoomed view with the brush (drag; a click is a dot) to
-cover what is under it with the paper around it before anything reads it -- for a
-lightly struck-out word the model would otherwise read through. `ctrl+wheel` over
-the zoomed view or the "Erase brush" slider sizes the brush; `ctrl+Z` takes back the
-last stroke. Painting captures the frame if it is live; strokes apply to every read
-and save of that capture (tinted red on the preview) and go with a retake. `--resolution` defaults to
-`max`; `--facing`, `--connect`, `--serial`, `--bitrate`, `--fps` and `--decoder`
-are as for `squigl-cli`. It reconnects with backoff like the CLI.
+`--connect` and `--serial` are as for `squigl-cli`; the app asks the phone for its
+largest usable size and reconnects with backoff like the CLI.
 
 ### Wireless (TCP/IP ADB)
 
@@ -307,20 +309,20 @@ and for testing on a machine with no phone.
   `v4l2loopback` likely failed to load. `journalctl -k | grep -i v4l2loopback` (or
   `dmesg`) usually shows why -- a Secure Boot signature rejection is the most common
   cause (see Requirements above).
-- **The GUI's built-in models are slow / a message about the GPU being lost appears**:
+- **The app's built-in models are slow / a message about the GPU being lost appears**:
   this is the WebGPU (Vulkan) execution provider, still experimental in ONNX Runtime;
   it falls back to the CPU automatically (both on missing Vulkan drivers and mid-run
   device loss) -- expected, not a bug, see Status/caveats below for the specifics.
 - **"no transcription backends configured"**: `~/.config/squigl/gui.toml` is missing
   or has no working `[[backends]]` entry; delete it to regenerate the defaults, or
-  check Settings (`ctrl+,`).
+  check Settings (`,`), under Reading models.
 
 ## Status / caveats
 
 - Verified end-to-end against a real device (Samsung SM-A307FN running Android 13
   via crDroid) at 1920x1080, 2992x2992 (openh264) and 4000x3000 (ffmpeg), including
-  the GUI, live zoom/torch, and the built-in models on a Radeon 8060S (RADV) via WebGPU.
-- The GUI's built-in models run on WebGPU (Vulkan on Linux), an execution provider ONNX
+  the app, live zoom/torch, and the built-in models on a Radeon 8060S (RADV) via WebGPU.
+- The app's built-in models run on WebGPU (Vulkan on Linux), an execution provider ONNX
   Runtime still calls experimental; they fall back to the CPU if the provider cannot be
   set up, and if the GPU is lost mid-inference (a driver reset, `VK_ERROR_DEVICE_LOST`
   -- a whole page at too large an image budget provokes one) the read fails with a
@@ -342,5 +344,5 @@ embeds, downloads or links -- notably the upstream `scrcpy-server` (Apache-2.0),
 OpenH264 built from source (BSD-2-Clause; Cisco's H.264 royalty coverage applies only to
 Cisco's own binaries), ONNX Runtime and Dawn (MIT / BSD-3-Clause), the GLM-OCR model
 (MIT), the PP-DocLayoutV3 model and the post-processing ported from PaddleX (Apache-2.0),
-preprocessing code ported from oar-ocr (Apache-2.0), Typst and MiTeX (Apache-2.0) with
-the fonts Typst embeds (GUST, OFL and Bitstream Vera licences).
+preprocessing code ported from oar-ocr (Apache-2.0), Tauri (MIT or Apache-2.0), and for
+reading aloud Kokoro and Misaki (Apache-2.0) and MathCAT (MIT).

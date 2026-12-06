@@ -4,14 +4,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**Squigl**: a Rust workspace built around using an Android phone as a Linux document
-camera with live handwriting OCR (`crates/squigl-egui`, the GUI, binary `squigl` -- this
-is "the product").
+**Squigl**: a Rust workspace built around using an Android phone as a document camera
+and magnifier with live handwriting OCR (`crates/squigl-desktop`, the Tauri app, binary
+`squigl` -- this is "the product"; the egui window it replaced went in December 2026,
+with `squigl-math`, its Typst typesetting).
 It also exposes the phone as a plain V4L2 (`/dev/videoN`) webcam (`crates/squigl-cli`,
 a headless CLI) and provides the shared pipeline both are built on (`crates/squigl-core`,
 formerly `phone-cam4linux` -- it's the plumbing: scrcpy protocol, H.264 decode, pixel
 conversion, V4L2 sink). `docs/roadmap.md` is the phased plan the workspace is being
-restructured by. The on-device capture/encode is **not** reimplemented: the real upstream
+restructured by; the restructure decided on 2026-12-06 (one GUI, the phone over USB
+accessory mode with a companion app in place of ADB and WebRTC, lectern's rectified
+view folded in) is in its spike S9 findings, and ADB and WebRTC below stay until that
+link exists. The on-device capture/encode is **not** reimplemented: the real upstream
 `scrcpy-server.jar` is fetched at build time, embedded, and pushed to the phone over
 ADB. Everything from the socket down is implemented here.
 
@@ -20,14 +24,14 @@ ADB. Everything from the socket down is implemented here.
 ```
 cargo build --release                 # fetches scrcpy-server.jar on first build (needs network)
 cargo build --release --features ffmpeg   # + system libavcodec decoder (needs full FFmpeg headers)
-cargo build --release -p squigl-egui --no-default-features   # GUI without the built-in ONNX models (no ort download) or Typst
 cargo test                             # unit tests (the default members: all but squigl-desktop and squigl-speech, which need system headers/web UI built first) (protocol parser, camera listing, pixel conversion, GUI crop geometry, quad rectification)
 cargo test -p squigl-core protocol::tests::parses_codec_meta   # single test
 cargo test -p squigl-models --release glmocr_handwriting -- --ignored --nocapture   # GLM-OCR vs recorded readings; run after an ort bump
 cargo clippy --all-targets [--features ffmpeg]
 cargo fmt --all -- --check             # CI enforces this and clippy -D warnings, both feature sets
-(cd crates/squigl-desktop/ui && npm ci && npm run check && npm test && npm run build)   # the desktop app's web UI, first
-cargo build --release -p squigl-desktop [--features ffmpeg]   # the Tauri app (needs WebKitGTK 4.1 and libspeechd-dev headers on Linux)
+(cd crates/squigl-desktop/ui && npm ci && npm run check && npm test && npm run build)   # the app's web UI, first
+cargo build --release -p squigl-desktop [--features ffmpeg]   # the app, target/release/squigl (needs WebKitGTK 4.1 and libspeechd-dev headers on Linux)
+cargo build --release -p squigl-desktop --no-default-features --features custom-protocol   # without the built-in ONNX models (no ort download) and reading aloud
 cargo test -p squigl-speech --features kokoro [--release -- --ignored --nocapture listen]   # reading aloud; `listen` says a sentence and its maths (Kokoro if in $SQUIGL_MODEL_DIR/kokoro)
 SQUIGL_MODEL_DIR=... cargo test -p squigl-misaki --release -- --include-ignored   # the Misaki port against Python Misaki's readings (needs the Kokoro download's misaki*/ files)
 cargo build --release -p squigl-core --example synth_recording && node --test crates/squigl-desktop/e2e/app.test.mjs
@@ -37,9 +41,11 @@ cargo build --release -p squigl-core --example synth_recording && node --test cr
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --lib   # CI enforces this too (libraries only: the binaries' docs are --help text)
 ```
 
-`squigl --rotate 270 --screenshot-after 8 --screenshot-path /tmp/gui.png` renders the
-window against the phone and writes a PNG of it; add `--dev-detect [--dev-read-all]`
-to start in block mode (and read every block) unattended.
+`squigl --test-pattern --dev-snapshot-after 8 --dev-snapshot-path /tmp/gui.png` writes
+the canvas as a PNG and quits (`--dev-keys` presses keys first; see the hidden flags
+under `squigl-desktop` below). Locally the end-to-end suite needs the desktop awake: with
+the screen blanked WebKitGTK stops drawing and a WebDriver drag hangs (CI runs it
+under Xvfb).
 
 Run against a phone (USB debugging authorized, Android 12+):
 ```
@@ -63,7 +69,7 @@ Record the phone once, then run anything against the recording with **no phone**
 ```
 ./target/release/squigl-cli --resolution 1920x1080 --bitrate 4 --record desk.sqrec   # Ctrl-C to stop
 ./target/release/squigl-cli --replay desk.sqrec --device /dev/video10                 # loops
-./target/release/squigl --replay desk.sqrec --rotate 90 --dev-detect --dev-read-all --screenshot-after 45 --screenshot-path /tmp/gui.png
+./target/release/squigl --replay desk.sqrec --dev-keys "b" --dev-snapshot-after 20 --dev-snapshot-path /tmp/gui.png
 ```
 
 Exercise the WebRTC source (no ADB, no phone -- any browser on the LAN works for
@@ -75,15 +81,14 @@ then open `https://127.0.0.1:8443/` and accept the self-signed certificate warni
 
 ## Releases
 
-`.github/workflows/release.yml` runs on a `v*` tag: builds both binaries on
-ubuntu-24.04 (the prebuilt ONNX Runtime needs glibc 2.38), packages them with the
-dereferenced `libwebgpu_dawn.so`, docs and `contrib/`, builds the models archive with
-squigl-models' `fetch_models` example (so it carries the in-binary checksums), and publishes a
-GitHub release with `SHA256SUMS.txt`, plus the AppImage from
-`contrib/appimage/build.sh` (appimagetool 1.9.1, sha256-pinned; AppDir = the two
-binaries + `libwebgpu_dawn.so` in `usr/bin`, the `.desktop` and SVG icon from
-`contrib/appimage/`; models are looked for in `models/` next to the AppImage via
-`$APPIMAGE`). Cut one with
+`.github/workflows/release.yml` runs on a `v*` tag: builds the web UI, then the app and
+the CLI, on ubuntu-24.04 (the prebuilt ONNX Runtime needs glibc 2.38), packages them
+with the dereferenced `libwebgpu_dawn.so`, docs and `contrib/`, builds the models
+archive with squigl-models' `fetch_models` example (so it carries the in-binary
+checksums), and publishes a GitHub release with `SHA256SUMS.txt`. The archive's
+`squigl` needs the system's WebKitGTK 4.1; installers (deb/rpm with the udev rule,
+Windows with the accessory driver) are the restructure's Phase 4, and the AppImage went
+with egui (`models.rs` still looks beside `$APPIMAGE`). Cut one with
 `git tag vX.Y.Z && git push --tags` after bumping `[workspace.package].version`.
 `LICENSE` is Apache-2.0 and `NOTICE` lists third-party terms -- keep it current when a
 component is added (a model, a runtime, ported code).
@@ -208,9 +213,9 @@ from 127.0.0.1, which the pairing and engine tests stream through a real session
 Stopping the server closes the listener, but a connection kept alive goes on hanging
 (tiny_http keeps its thread): a test's request needs a connection of its own.
 
-`crates/squigl-engine` is the window's UI-independent half -- no egui, ONNX Runtime or
-Typst (`cargo tree -p squigl-engine` must show none: the built-in models and the
-typesetter implement its traits from outside, so a second front end can sit on it).
+`crates/squigl-engine` is the app's UI-independent half -- no UI toolkit and no ONNX
+Runtime (`cargo tree -p squigl-engine` must show none: the built-in models implement
+its traits from outside, so another front end could sit on it).
 `engine.rs` is its API: `Engine::new(config, stream, EngineDeps { backends, detector },
 EngineOptions { eager_models, config_file }, waker)`; `handle(Command)` (serde-tagged:
 freeze/live, rotation, source, facing/zoom/torch/reconnect, `SetConfig` -- which
@@ -220,8 +225,8 @@ last call: every versioned slice in `EngineState` (stream, capture, blocks, read
 models, config) whose version moved since it was last sent (commands refresh slices
 too, so `pump` tracks sent versions, not "changed this time"), `Frame { seq }`, and
 `Notice`s, plus `ResultAppended`/`ResultsCleared`/`HistoryAppended` (the lists are
-too long to resend as slices). `engine/reads.rs` is reading, moved out of the egui
-window (roadmap Phase 7): the selection (`SetSelection`, a hand edit, drops a block's
+too long to resend as slices). `engine/reads.rs` is reading
+(roadmap Phase 7): the selection (`SetSelection`, a hand edit, drops a block's
 quad and role; `MoveCorner` keeps a quad's other corners), block mode
 (`SetBlockMode`; `pump` re-runs the detector whenever the shown frame is new,
 throttled to `LIVE_DETECT_INTERVAL` live, not while a read holds the GPU; a fresh
@@ -294,9 +299,8 @@ as it lands --, `PauseSpeaking`/`ResumeSpeaking` -- the sentence again, no voice
 pauses mid-word everywhere --, `StopSpeaking`, `SkipSpeech`, `[speech].speak_new`)
 with the `SpeechSlice` (voices, what is being said: result and sentence in UTF-16
 units, paused, following); each `ReadResult` carries its `selection`, which is how
-a front end shows the block being said; `typeset.rs`: the `Typesetter` trait and `typeset_source` (the tint colours are the
-front end's); `math.rs`: a reading as text and maths `Part`s (split at `$`, `$$`,
-`\(`, `\[` as `squigl-math` splits for Typst; offsets in UTF-16 units, a web page's),
+a front end shows the block being said; `math.rs`: a reading as text and maths `Part`s (split at `$`, `$$`,
+`\(`, `\[`; offsets in UTF-16 units, a web page's),
 the maths as MathML Core by `math-core` (spike S7's choice, `spikes/s7-mathml`): an
 unknown command is retried as `\operatorname{…}`, maths that still fails stays
 source text, `for_webkit` moves an `<mo>` script base's spacing (`\log_2`) outside
@@ -306,9 +310,10 @@ reads best (no variation selectors, the vector arrow as U+2192, no separator aft
 `directories` crate (the `~/.config/squigl`, `~/.cache/squigl` paths below are the
 Linux ones, unchanged -- `linux_paths_are_unchanged` holds that).
 
-`crates/squigl-desktop` is the Tauri 2 app that will replace the egui window
-(roadmap Phase 4 on; a workspace member but not a default one, since Tauri embeds the
-built web UI at compile time). `host.rs`: one thread owns the `Engine` and serves
+`crates/squigl-desktop` is the app, a Tauri 2 window (binary `squigl`; roadmap Phase
+4 on; a workspace member but not a default one, since Tauri embeds the built web UI
+at compile time). Its options are few -- `--serial`, `--connect`, `--device` (Linux:
+the engine's V4L2 tee), `--open`, `--replay` -- the rest is in the window. `host.rs`: one thread owns the `Engine` and serves
 everything through one channel -- `dispatch`ed commands, `subscribe`d event
 channels (every slice on subscribing; the stream slice held to 4 Hz), plane
 requests, the display table, `Stop` on exit; `transport.rs`: the frame WebSocket
@@ -375,7 +380,7 @@ its ends are exact and an arrow key is a visible step; `[`/`]` move 4 grid steps
 torch (`t`) appear in the toolbar when the stream slice's capabilities have them.
 After changing the UI, `npm run build` before `cargo build`: the binary embeds `ui/dist`.
 Reading (roadmap Phase 8): the app is built with the built-in models
-(`local-model`, default, as in egui; `engine_deps` in `main.rs`, prepared only on
+(`local-model`, default; `engine_deps` in `main.rs`, prepared only on
 `PrepareModel`, so a download needs the person's yes). `Overlay.svelte` is an SVG over
 the canvas that draws the blocks (outlined by kind in colour *and* dash pattern) and the
 selection with corner handles, placed by the shown frame header's `placement`
@@ -388,7 +393,7 @@ opinion (`o`) / Stop, and the results (kept by the page from `ResultAppended` /
 (hesitant) as well as tinted (`lib/reading.ts`'s `spans`, only when the tokens rebuild
 the text). Maths shows as MathML: the `math_parts` command is the engine's `math::parts`,
 `lib/math.ts`'s `runs` lays the marks over it (a formula marked as a whole, by its least
-sure token, as egui shades it, with a dotted or dashed line under it) and `sanitize`
+sure token, with a dotted or dashed line under it) and `sanitize`
 rebuilds the MathML from MathML elements and presentation attributes alone before it
 goes into the page -- it comes from a model. `b` toggles blocks, `n`/`N` step through them, Escape clears the box (or first leaves
 the brush or the readings-only view). The erase brush (`e`; its size in CSS pixels in
@@ -396,7 +401,7 @@ the pane) paints a stroke per drag; `x` erases the box (`lib/erase.ts`'s
 `coverStrokes`: rows across the outline, spilling over by a fifth of a row at most --
 with `n`/`N`, the keyboard's way to erase); `u` undoes a step (a box is many strokes,
 so the page keeps where each step began). The pane also has the reading text size
-(A−/A+, and Settings; `[ui].reading_size`, shared with egui), the session's history
+(A−/A+, and Settings; `[ui].reading_size`), the session's history
 (`HistoryAppended`, newest first, kept across Clear), and Readings only (`Shift+F`:
 the toolbar hidden, the picture laid out but invisible so its canvas keeps a size,
 the window full screen until it is left).
@@ -440,39 +445,17 @@ as the device pixel ratio instead, so real use is unaffected. Without `nasm` on
 PATH, `openh264-sys2` quietly builds without its assembly (~40% slower decoding). `ResizeObserver` alone does not size the canvas: WebKitGTK skips it
 for a window that is not being drawn.
 
-`crates/squigl-egui` is the egui document-camera window, on an `Engine` (eager
-models; it pumps once per pass, shows `Notice`s in its status line, and reads the
-capture, rotation, config, backends and all of reading from the engine) (`app.rs`:
-preview, crop, capture, save, and hand erasures (the engine's, view-space
-`erase::Stroke`s -- path plus radius -- painted with a brush over the Zoom pane, whose size is in screen
-points, each point mapped back through the rectification by `zoom_to_view`; a
-retake, zoom or rotation drops them; ctrl+wheel is egui's `zoom_delta`, so it never
-reaches the box-resizing wheel); `panes.rs`: which
-of Preview/Zoom/Reading is active, maximised or detached (`App::pane` draws one with
-its header; a detached pane is an egui immediate viewport, `App::detached_windows`,
-which runs the same shortcuts as the main window while that pane's own window has
-focus); `settings.rs`: the Settings window editing
-a draft `Config`, applied by `App::apply_config` through `Command::SetConfig` (the
-engine keeps unchanged backends and saves; the window follows the selected backend
-by name); the scale is egui's zoom factor and the value
-in force is authoritative -- `track_zoom` writes any change into config and draft
-and saves it at once, so Save/Cancel never touch it; the enhancement knobs edit
-`App::enhance`, written into the config once no pointer button is held). `crates/squigl-math` (the GUI's
-`math` feature): readings typeset by Typst -- `$…$`/`$$…$$`/`\(…\)`/`\[…\]` segments converted by the `mitex`
-crate and evaluated inside MiTeX's Typst scope (vendored under `assets/mitex/`, so
-`\operatorname` and friends resolve), the rest escaped as markup, rasterised by
-`typst-render` at the window's pixel density and cached per reading as a texture
-(`app::Typeset`), laid out at the Reading pane's width once a resize settles
-(`SettledWidth`; below `MIN_READING_WIDTH` the pane scrolls sideways instead); a
-reading that fails to compile is shown as text. The `mitex`
-crate's built-in spec predates Typst 0.15's symbol renames (`diff`→`partial`,
-`sect`→`inter`, `plus.circle`→`plus.o`, …), so `modernise` rewrites its output by
-the `RENAMES` table -- extend it when a renamed symbol renders wrong. A command
-nothing defines (models invent `\softmax`, `\Var`) is not a failure: MiTeX's
-`unknown command` makes `convert_math` retry it as `\operatorname{…}`, and a name
-MiTeX passes through that Typst lacks (`unknown variable`) makes `Renderer::render`
-recompile with it defined as `math.op`; `argmax`/`argmin` are defined in the
-template's `compat` scope (with limits). `crates/squigl-misaki`: Misaki's English G2P (hexgrad/misaki `en.py` at fba1236,
+The toolbar's Save picture (`w`) is the engine's `Save` into the pictures folder;
+Settings also edits the reading models (`lib/backends.ts`), the prompts
+(`default_prompts` for "reset"), the block finder and the unsure-word thresholds; the
+Reading pane's "What will be read" (`WhatIsRead.svelte`, `lib/crop.ts`) shows the box
+as `render_selection` makes it (the `selection_image` command: header + RGBA, at most
+1920 on its longer side) with the `[enhance]` controls live. What egui had and the app
+does not, by decision: detachable panes, painting erasures on the crop, the facing
+switch and the phone's size, bitrate and decoder options (camera choice is rebuilt
+against the accessory app's camera list).
+
+`crates/squigl-misaki`: Misaki's English G2P (hexgrad/misaki `en.py` at fba1236,
 Apache-2.0) ported -- `lexicon.rs` function for function (gold/silver dictionaries,
 stress, special cases, -s/-ed/-ing, numbers with `numbers.rs` as num2words writes
 them), `lib.rs` the token pipeline (subtokenize, retokenize, context, stress
@@ -502,7 +485,7 @@ fetches Misaki's dictionaries from GitHub and its fallback -- a `ModelFile` may 
 its own `url`; `HF_TOKEN` goes only to huggingface.co): phonemes by squigl-misaki
 (symbols said first: Misaki reads `=` as "x"), cut at MathCAT's pauses under Kokoro's
 510, run on the CPU outside `RUNTIME` (spike S8: safe beside GLM-OCR on WebGPU); not in
-`models::ALL`, which `--fetch-model` takes for egui. `lifecycle.rs` is the models' life (`Lifecycle<T>`: idle, preparing on a thread --
+`models::ALL`, which the `fetch_models` example takes. `lifecycle.rs` is the models' life (`Lifecycle<T>`: idle, preparing on a thread --
 `ModelSpec::ensure` then the loader --, ready or failed, with the phase in a
 `PhaseCell` and a cancel flag the download checks per file and per chunk; eager or
 on `prepare()`, per the `ModelContext`), and
@@ -517,21 +500,16 @@ segfault), after which `attempts()` yields the CPU only (as it does for `auto` w
 `gpu_present()` -- wgpu's adapter list on D3D12/Metal/Vulkan, asked once -- finds only
 software rasterisers: WebGPU on WARP or llvmpipe read a crop ~10x slower than ONNX
 Runtime's CPU kernels) and both services drop their
-model and reload (`Lifecycle::reload`, phase `Reloading`). `app.rs` draws the
-engine's reading state (`engine/reads.rs`) and turns gestures and keys into its
-commands; it keeps only view state (drags, the brush, the typeset textures per
-result, panes, the live enhancement, flushed into the config before a read). `ort` is pinned to a git commit (v2.0.0-rc.15) because the published rc.13 has a different
+model and reload (`Lifecycle::reload`, phase `Reloading`). `ort` is pinned to a git commit (v2.0.0-rc.15) because the published rc.13 has a different
 API and its prebuilt binaries are gone from pyke's CDN (the pin carries ONNX Runtime 1.31.0; after moving it, run `glmocr_handwriting`, which
 reads `crates/squigl-models/testdata/handwriting/` on WebGPU and CPU against the readings
 recorded there -- a near-tie can flip on a kernel change, so re-record with
 `SQUIGL_BLESS=1` only after looking at the diff); its `download-binaries` fetches pyke's prebuilt ONNX Runtime at build time, and
 the WebGPU provider is a separate `libwebgpu_dawn.so` that lands next to the binary
 (as a symlink into `~/.cache/dfbin` -- copy the real file into a release tarball),
-found via the `$ORIGIN` rpath from `build.rs`. `--no-default-features` builds without
-any of this. The hidden `--screenshot-after SECS --screenshot-path FILE`,
-`--dev-crop X,Y,W,H`, `--dev-erase X1,Y1,X2,Y2,R` (a stroke; repeatable; captures first), `--dev-read [--dev-second]`, `--dev-detect`, `--dev-read-all` and `--dev-settings` flags let you
-drive it from a script (GNOME blocks external screenshots of the window);
-`XDG_CONFIG_HOME` points it at a scratch backend config.
+found via the `$ORIGIN` rpath from `build.rs`. Without `local-model` the app builds
+without any of this. `XDG_CONFIG_HOME` (or `--dev-config FILE`) points it at a scratch
+settings file.
 
 ### Non-obvious protocol details (hard-won, don't regress)
 

@@ -5,8 +5,8 @@
 //! sent ([`view`]) and the display modes it applies ([`display`]), hand erasures
 //! ([`erase`]), ink enhancement ([`enhance`]), block detection's types ([`layout`]),
 //! transcription backends ([`transcribe`]), built-in models getting ready
-//! ([`model`]), the settings file ([`config`]) and where files live ([`paths`]), the
-//! session's readings ([`history`]) and what a typesetter is given ([`typeset`]).
+//! ([`model`]), the settings file ([`config`]) and where files live ([`paths`]), and
+//! the session's readings ([`history`]).
 
 pub mod config;
 pub mod display;
@@ -23,5 +23,4 @@ pub mod render;
 pub mod speech;
 pub mod stream;
 pub mod transcribe;
-pub mod typeset;
 pub mod view;

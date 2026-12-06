@@ -21,10 +21,20 @@ There are two audiences, and they often overlap (the author is in both):
 - The web UI still uses native HTML elements and labels, because that is free and helps keyboard and OS-magnifier users.
 - What matters for low vision is legibility at large scales, high contrast, keyboard operation, and staying usable alongside OS magnifiers (GNOME Zoom, Windows Magnifier, macOS Zoom) that follow the focus.
 
+### The restructure of 2026-12-06
+
+Three decisions, taken when the Tauri app had most of what the egui window had, reorder what follows:
+
+- **One GUI.** The GPUI spike and the egui window are deleted now, not after packaging (Phase 9 came forward). What egui had and the app does not, by choice: detachable panes, painting erasures on the crop, and the phone options on the command line.
+- **One phone link: USB accessory mode (AOA) with a companion Android app in this repo**, in place of ADB with scrcpy-server and of WebRTC pairing (Phase 5's work goes). Spike S9, under Phase 0, has the evidence and what each OS needs. The old links stay until the new one streams.
+- **Lectern comes in**: its live rectified view (calibrate, lock, warp), then frame stacking, screen detection and live captions, each behind a spike.
+
+The order: collapse to Tauri (done, below) → the AOA source and app beside the old links → remove ADB, scrcpy and WebRTC → packaging (Phase 6, reshaped: a udev rule on Linux, the accessory driver package on Windows, the APK) → the rectified view → the rest of lectern. `main` is not releasable between the first and the fourth; 0.10 stays the release.
+
 ### Decisions
 
 - **The final UI is Tauri 2.** It is a web-tech UI in a desktop shell, the way VS Code is, with the Rust core linked directly.
-- **The egui UI gets no new accessibility work.** It stays working, with maintenance only, until Tauri reaches parity, and is then retired.
+- **The egui UI gets no new accessibility work.** It stays working, with maintenance only, until Tauri reaches parity, and is then retired. *(Retired 2026-12-06.)*
 - **V4L2 becomes a Linux-only add-on crate.** It is no longer a dependency of the core.
 
 ### What shapes the ordering
@@ -605,6 +615,12 @@ For the restructure decided on 2026-12-06: one phone link, AOA with a companion 
 - `squigl-egui` is deleted, along with `squigl-math` unless it is kept for PDF export.
 - The AppImage gives way to the Tauri bundles and Flatpak.
 - `CLAUDE.md` is rewritten for the new layout.
+
+**Done ahead of packaging (2026-12-06), as the restructure's first step.**
+
+- Ported first: the reading models, prompts, block finder and unsure-word thresholds in Settings; "What will be read" in the Reading pane, with the clean-up controls live; `--device` (the V4L2 tee); Save picture; the models fetched by an example in `squigl-models` instead of `squigl --fetch-model`.
+- Deleted: `squigl-egui`, `squigl-math` (Typst and MiTeX), the engine's `typeset` module, the GPUI spike, the AppImage. The crate is still `squigl-desktop`; its binary is `squigl`.
+- Not yet: the `.desktop` entry and the bundles, which are packaging. A tag publishes only the Linux archive until then, and its `squigl` needs the system's WebKitGTK 4.1.
 
 ### Phase 10: Teacher and lecturer workflow
 

@@ -1,4 +1,4 @@
-//! squigl-desktop: Squigl's desktop app, a Tauri 2 window over `squigl-engine`. The
+//! `squigl`: Squigl's desktop app, a Tauri 2 window over `squigl-engine`. The
 //! engine runs on its own thread ([`host`]); the web UI drives it with
 //! [`dispatch`]ed commands, follows it through the events [`subscribe`] streams,
 //! and pulls frames over a localhost WebSocket ([`transport`]).
@@ -25,7 +25,7 @@ use transport::Endpoint;
 
 /// The phone (or a file) as a magnifier.
 #[derive(Parser, Debug)]
-#[command(name = "squigl-desktop", version)]
+#[command(name = "squigl", version)]
 struct Args {
     /// ADB serial of the phone (autodetected if only one is attached).
     #[arg(long)]
@@ -658,7 +658,7 @@ mod tests {
     use super::*;
 
     fn argv(args: &[&str]) -> Vec<String> {
-        std::iter::once("squigl-desktop")
+        std::iter::once("squigl")
             .chain(args.iter().copied())
             .map(String::from)
             .collect()

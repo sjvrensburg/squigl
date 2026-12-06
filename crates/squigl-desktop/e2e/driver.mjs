@@ -2,7 +2,7 @@
 // (which starts the app in place of a browser). No dependencies: Node's fetch.
 //
 // Environment:
-//   SQUIGL_DESKTOP    the app (default: target/release/squigl-desktop[.exe])
+//   SQUIGL_DESKTOP    the app (default: target/release/squigl[.exe])
 //   TAURI_DRIVER      tauri-driver (default: from PATH)
 //   NATIVE_DRIVER     the platform's driver, if not on PATH (WebKitWebDriver on
 //                     Linux, msedgedriver on Windows)
@@ -16,7 +16,7 @@ const PORT = 4444;
 const EXE = process.platform === "win32" ? ".exe" : "";
 
 export const APP =
-  process.env.SQUIGL_DESKTOP ?? join(ROOT, "target", "release", `squigl-desktop${EXE}`);
+  process.env.SQUIGL_DESKTOP ?? join(ROOT, "target", "release", `squigl${EXE}`);
 
 /** A scratch directory for one run's files. */
 export const SCRATCH = mkdtempSync(join(tmpdir(), "squigl-e2e-"));

@@ -76,8 +76,8 @@ impl EngineDeps {
 }
 
 pub struct EngineOptions {
-    /// Prepare the built-in models as soon as they are built (the egui window), or
-    /// only on [`Command::PrepareModel`] (a front end that asks first).
+    /// Prepare the built-in models as soon as they are built, or only on
+    /// [`Command::PrepareModel`] (a front end that asks the person first).
     pub eager_models: bool,
     /// Where [`Command::SetConfig`] saves the settings; `None` keeps them in memory.
     pub config_file: Option<PathBuf>,

@@ -37,6 +37,7 @@ export type Action =
   | "stop-speech"
   | "next-spoken"
   | "previous-spoken"
+  | "save-picture"
   | "fullscreen"
   | "settings";
 
@@ -74,6 +75,7 @@ export const ACTIONS: { action: Action; label: string; key: string }[] = [
   { action: "stop-speech", label: "Stop reading aloud", key: "S" },
   { action: "next-spoken", label: "Read aloud from the next block", key: ">" },
   { action: "previous-spoken", label: "Read aloud from the previous block", key: "<" },
+  { action: "save-picture", label: "Save the picture", key: "w" },
   { action: "fullscreen", label: "Full screen", key: "f" },
   { action: "settings", label: "Settings", key: "," },
 ];

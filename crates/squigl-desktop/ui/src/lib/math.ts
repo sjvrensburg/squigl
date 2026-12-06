@@ -1,8 +1,8 @@
 // A reading's maths, shown as MathML: the engine's text and maths runs
 // (squigl_engine::math::Part, by hand), the reading's confidence marks laid over
-// them -- a formula is marked as a whole, by its least sure token, as the egui
-// window shades it -- and the MathML rebuilt from MathML elements only before it
-// goes into the page (it comes from a model's output).
+// them -- a formula is marked as a whole, by its least sure token -- and the
+// MathML rebuilt from MathML elements only before it goes into the page (it comes
+// from a model's output).
 import { confidence, type Confidence, type Reading, type Span, type Thresholds } from "./reading";
 
 export type Part =
