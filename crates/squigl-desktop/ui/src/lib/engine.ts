@@ -2,6 +2,7 @@
 // and the shapes of both. These mirror squigl_engine's serde output by hand (only
 // the fields the page reads); keep them in step with crates/squigl-engine/src/engine.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { RectifySlice } from "./squareup";
 
 export type Rotation = "none" | "cw90" | "cw180" | "cw270";
 export type Facing = "back" | "front";
@@ -121,6 +122,8 @@ export interface Config {
   speech: SpeechConfig;
   /** The phone on USB: the camera last picked there, by id. */
   phone: { camera: string | null };
+  /** The picture squared up: on or not, and whether the gate decides. */
+  rectify: { enabled: boolean; gate: boolean };
   [section: string]: unknown;
 }
 
@@ -261,6 +264,7 @@ export type Event =
   | { type: "reading"; data: Versioned<ReadingSlice> }
   | { type: "models"; data: Versioned<unknown> }
   | { type: "config"; data: Versioned<Config> }
+  | { type: "rectify"; data: Versioned<RectifySlice> }
   | { type: "speech"; data: Versioned<SpeechSlice> }
   | { type: "voices"; data: Versioned<{ voices: VoiceInfo[] }> }
   | { type: "frame"; data: { seq: number } }
@@ -280,6 +284,10 @@ export type Command =
   | { type: "reconnect" }
   | { type: "set-config"; config: Config }
   | { type: "preview-config"; config: Config }
+  | { type: "set-rectify"; on: boolean }
+  | { type: "recalibrate" }
+  | { type: "edit-corners"; on: boolean }
+  | { type: "set-corners"; corners: Quad | null }
   | { type: "prepare-model"; name: string }
   | { type: "cancel-model-download"; name: string }
   | { type: "set-selection"; selection: Crop | null }

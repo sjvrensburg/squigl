@@ -1311,6 +1311,7 @@ mod tests {
                     .clone()
                     .map(|d| Arc::new(d) as Arc<dyn BlockDetector>)
             }),
+            geometry: Box::new(|_| None),
             voice: Box::new(move |_| voice.map(|v| Box::new(v) as Box<dyn crate::speech::Voice>)),
         };
         let mut engine = Engine::new(

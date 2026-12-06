@@ -240,6 +240,18 @@ reads them one after the other, in the reading order the model predicts. On a cu
 or tilted page a block is a quadrilateral, not a rectangle; it is squared up before it
 is shown and read.
 
+**Square up** (`K`) is for a page or a screen seen at an angle: it works out how it
+lies in the picture (with [PP-DocLayoutV4](https://huggingface.co/PaddlePaddle/PP-DocLayoutV4),
+137 MB, downloaded when you first ask) and from then on shows every frame turned and
+straightened, so the magnifier, the blocks and a read all get the upright picture. It
+looks once and holds what it found: **Look again** (`Shift+K`) after moving the camera
+or the page. When it gets it wrong, or says it cannot tell, or you want only the page
+itself, **Set the corners by hand** (`C`) puts four handles on the picture as the
+camera has it -- dragged, or moved with the arrow keys -- and squares up exactly what
+they enclose. It answers for the picture as a whole, so a small screen in a wide shot
+needs the camera's zoom or the corners; `docs/rectified-view.md` has what it can and
+cannot do.
+
 **Erasing.** The brush (`E`) paints over what a model should not read -- a lightly
 struck-out word it would otherwise read through -- with the paper around it; `X`
 erases the box, `U` takes a step back. Erasing a live picture freezes it; what is
@@ -353,6 +365,7 @@ Apache-2.0 (see `LICENSE`). `NOTICE` lists the third-party components this proje
 embeds, downloads or links -- notably
 OpenH264 built from source (BSD-2-Clause; Cisco's H.264 royalty coverage applies only to
 Cisco's own binaries), ONNX Runtime and Dawn (MIT / BSD-3-Clause), the GLM-OCR model
-(MIT), the PP-DocLayoutV3 model and the post-processing ported from PaddleX (Apache-2.0),
+(MIT), the PP-DocLayoutV3 and PP-DocLayoutV4 models and the post-processing and page
+geometry ported from PaddleX (Apache-2.0),
 preprocessing code ported from oar-ocr (Apache-2.0), Tauri (MIT or Apache-2.0), and for
 reading aloud Kokoro and Misaki (Apache-2.0) and MathCAT (MIT).

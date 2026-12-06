@@ -23,8 +23,9 @@ use crate::display::{self, Lut};
 use crate::erase::Stroke;
 use crate::geometry::{Crop, Selection};
 use crate::history;
-use crate::layout::{Block, BlockDetector};
+use crate::layout::{Block, BlockDetector, Quad};
 use crate::model::{ModelContext, ModelPhase};
+use crate::rectify::{self, GeometryEstimator, RectifySlice};
 use crate::speech::Voice;
 use crate::stream::{Capabilities, Problem, Shared, SourceSpec, Status, StreamConfig, Worker};
 use crate::transcribe::{BackendConfig, Mode, Transcriber, Transcription};
@@ -52,6 +53,10 @@ pub type BackendFactory =
 pub type DetectorFactory =
     Box<dyn Fn(&LayoutConfig, &ModelContext) -> Option<Arc<dyn BlockDetector>>>;
 
+/// Builds the model that says how a page lies in the picture, for the rectified
+/// view; `None` when the build has none.
+pub type GeometryFactory = Box<dyn Fn(&ModelContext) -> Option<Arc<dyn GeometryEstimator>>>;
+
 /// Builds the voice that reads aloud, given the engine's waker to call when an
 /// utterance ends; `None` when there is none (a build without speech, or no
 /// speech on this system).
@@ -61,6 +66,7 @@ pub type VoiceFactory = Box<dyn FnOnce(Waker) -> Option<Box<dyn Voice>>>;
 pub struct EngineDeps {
     pub backends: BackendFactory,
     pub detector: DetectorFactory,
+    pub geometry: GeometryFactory,
     pub voice: VoiceFactory,
 }
 
@@ -70,6 +76,7 @@ impl EngineDeps {
         Self {
             backends: Box::new(|b, _| b.build()),
             detector: Box::new(|_, _| None),
+            geometry: Box::new(|_| None),
             voice: Box::new(|_| None),
         }
     }
@@ -139,6 +146,24 @@ pub enum Command {
     /// if it equals what was previewed.
     PreviewConfig {
         config: Box<Config>,
+    },
+    /// The rectified view on or off ([`crate::rectify`]): a page or screen seen at
+    /// an angle, squared up. Kept in `[rectify].enabled`. Goes live.
+    SetRectify {
+        on: bool,
+    },
+    /// Works the picture's geometry out again: the camera or the page was moved.
+    Recalibrate,
+    /// Shows the raw picture for its corners to be set by hand (`on`), or goes back
+    /// without setting any.
+    EditCorners {
+        on: bool,
+    },
+    /// The corners of the page or screen, on the raw picture's view, clockwise from
+    /// the top-left: the picture is cropped to them and squared up, whatever the
+    /// model says. `None` goes back to the model's estimate.
+    SetCorners {
+        corners: Option<Quad>,
     },
     /// Gets a built-in model ready (downloading it if need be), by its name in
     /// [`ModelsSlice`].
@@ -375,6 +400,8 @@ pub enum ModelKind {
     Detector,
     /// A voice that reads aloud.
     Voice,
+    /// The rectified view's page geometry.
+    Geometry,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -400,6 +427,7 @@ pub struct EngineState {
     pub reading: Versioned<ReadingSlice>,
     pub models: Versioned<ModelsSlice>,
     pub config: Versioned<Config>,
+    pub rectify: Versioned<RectifySlice>,
     pub speech: Versioned<SpeechSlice>,
     /// The voices to choose from: set once, as the voice is made.
     pub voices: Versioned<VoicesSlice>,
@@ -446,6 +474,7 @@ pub enum Event {
     Reading(Versioned<ReadingSlice>),
     Models(Versioned<ModelsSlice>),
     Config(Versioned<Config>),
+    Rectify(Versioned<RectifySlice>),
     Speech(Versioned<SpeechSlice>),
     Voices(Versioned<VoicesSlice>),
     /// A new live frame, by number: fetch it with [`Engine::render_planes`].
@@ -475,6 +504,8 @@ pub struct Engine {
     /// The worker's status count and newest frame number when last looked at.
     seen_status: Option<u64>,
     seen_frame: u64,
+    /// The rectifier's generation when its frames were last brought up to date.
+    seen_rectify: u64,
     notices: Vec<Notice>,
     /// Settings were previewed and not saved since.
     unsaved: bool,
@@ -492,6 +523,7 @@ struct Sent {
     reading: u64,
     models: u64,
     config: u64,
+    rectify: u64,
     speech: u64,
     voices: u64,
 }
@@ -516,6 +548,11 @@ impl Engine {
         if let Some(camera) = &config.phone.camera {
             worker.shared.use_camera(camera);
         }
+        let rectifier = worker.shared.rectifier();
+        rectifier.set_estimator((deps.geometry)(&models));
+        rectifier.set_waker(Arc::clone(&wake));
+        rectifier.configure(config.rectify.enabled, config.rectify.gate);
+        let seen_rectify = rectifier.generation();
         let mut deps = deps;
         let voice = std::mem::replace(&mut deps.voice, Box::new(|_| None))(Arc::clone(&wake));
         let now = Instant::now();
@@ -544,11 +581,13 @@ impl Engine {
                 reading: Versioned::new(ReadingSlice::default()),
                 models: Versioned::new(ModelsSlice::default()),
                 config: Versioned::new(config.clone()),
+                rectify: Versioned::new(RectifySlice::default()),
                 speech: Versioned::new(SpeechSlice::default()),
                 voices: Versioned::new(VoicesSlice::default()),
             },
             seen_status: None,
             seen_frame: 0,
+            seen_rectify,
             notices: Vec::new(),
             unsaved: false,
             sent: Sent::default(),
@@ -695,6 +734,7 @@ impl Engine {
                 } else {
                     self.capture = None;
                     let what = source.describe();
+                    self.worker.shared.rectifier().recalibrate();
                     self.worker.shared.use_source(source);
                     self.notice(Level::Info, format!("showing {what}"));
                     Reply::Done
@@ -704,6 +744,7 @@ impl Engine {
                 if facing == self.worker.shared.facing() {
                     Reply::Unchanged
                 } else {
+                    self.worker.shared.rectifier().recalibrate();
                     self.worker.shared.set_facing(facing);
                     Reply::Done
                 }
@@ -716,6 +757,7 @@ impl Engine {
                     Reply::Unchanged
                 } else {
                     self.capture = None;
+                    self.worker.shared.rectifier().recalibrate();
                     self.worker.shared.use_camera(&id);
                     // Kept for next time, as a setting made in the window is.
                     let mut config = self.config().clone();
@@ -761,6 +803,61 @@ impl Engine {
                 let reply = self.apply_config(*config);
                 self.unsaved |= reply == Reply::Done;
                 reply
+            }
+            Command::SetRectify { on } => {
+                if on == self.config().rectify.enabled {
+                    Reply::Unchanged
+                } else {
+                    let mut config = self.config().clone();
+                    config.rectify.enabled = on;
+                    self.apply_config(config);
+                    if let Some(path) = &self.options.config_file {
+                        self.config().save_to(path)?;
+                    }
+                    self.capture = None;
+                    Reply::Done
+                }
+            }
+            Command::Recalibrate => {
+                if !self.config().rectify.enabled {
+                    Reply::Unchanged
+                } else {
+                    self.capture = None;
+                    self.worker.shared.rectifier().recalibrate();
+                    Reply::Done
+                }
+            }
+            Command::EditCorners { on } => {
+                if !self.config().rectify.enabled {
+                    Reply::Unchanged
+                } else {
+                    self.capture = None;
+                    self.worker.shared.rectifier().set_editing(on);
+                    Reply::Done
+                }
+            }
+            Command::SetCorners { corners } => {
+                let rectifier = self.worker.shared.rectifier();
+                let corners = match corners {
+                    None => None,
+                    Some(drawn) => {
+                        let Some(size) = rectifier.raw_size() else {
+                            bail!("no picture to set corners on yet");
+                        };
+                        let Some(source) = rectify::corners_to_source(&drawn, self.rotation, size)
+                        else {
+                            bail!("those corners do not enclose a part of the picture");
+                        };
+                        Some(source)
+                    }
+                };
+                if !self.config().rectify.enabled {
+                    Reply::Unchanged
+                } else {
+                    self.capture = None;
+                    self.worker.shared.rectifier().set_corners(corners);
+                    Reply::Done
+                }
             }
             Command::PrepareModel { name } => {
                 if !self.voice_model_command(&name, true) {
@@ -834,7 +931,27 @@ impl Engine {
         if speech_changed {
             self.configure_voice();
         }
+        let rectify = self.config().rectify;
+        self.worker
+            .shared
+            .rectifier()
+            .configure(rectify.enabled, rectify.gate);
         Reply::Done
+    }
+
+    /// Brings the shown frame up to date when the rectified view changed what it
+    /// does to one: the newest raw frame is shown again (an image sends no other),
+    /// and the selection, which was drawn on the picture as it was, goes.
+    fn follow_rectifier(&mut self) {
+        let generation = self.worker.shared.rectifier().generation();
+        if generation == self.seen_rectify {
+            return;
+        }
+        self.seen_rectify = generation;
+        self.worker.shared.republish();
+        if self.capture.is_none() {
+            self.set_selection(None);
+        }
     }
 
     /// What a zoom command did: a move goes live.
@@ -864,10 +981,13 @@ impl Engine {
         {
             return Ok(ModelHandle::Transcriber(b.as_ref()));
         }
-        match &self.detector {
-            Some(d) if d.name() == name && d.phase().is_some() => {
-                Ok(ModelHandle::Detector(d.as_ref()))
+        if let Some(d) = &self.detector {
+            if d.name() == name && d.phase().is_some() {
+                return Ok(ModelHandle::Detector(d.as_ref()));
             }
+        }
+        match self.worker.shared.rectifier().estimator() {
+            Some(g) if g.name() == name && g.phase().is_some() => Ok(ModelHandle::Geometry(g)),
             _ => bail!("no built-in model called {name:?}"),
         }
     }
@@ -943,6 +1063,22 @@ impl Engine {
                 });
             }
         }
+        let rectifier = shared.rectifier();
+        if let Some(g) = rectifier.estimator() {
+            if let Some(phase) = g.phase() {
+                // On disk already: nothing to ask the person, so it is loaded as
+                // soon as the rectified view wants it.
+                if self.config().rectify.enabled && phase == ModelPhase::Installed {
+                    g.prepare();
+                }
+                models.push(ModelStatus {
+                    name: g.name().to_string(),
+                    kind: ModelKind::Geometry,
+                    phase,
+                });
+            }
+        }
+        self.state.rectify.update(rectifier.slice(self.rotation));
         if let Some((name, phase)) = self.voice_model() {
             models.push(ModelStatus {
                 name,
@@ -963,6 +1099,7 @@ impl Engine {
     /// since it was last sent (by a command or in the background), a new frame,
     /// notices. The first call sends every slice.
     pub fn pump(&mut self, now: Instant) -> Vec<Event> {
+        self.follow_rectifier();
         self.pump_reads();
         self.pump_speech();
         self.refresh(now);
@@ -989,6 +1126,9 @@ impl Engine {
         if moved(&s.config, &mut sent.config) {
             events.push(Event::Config(s.config.clone()));
         }
+        if moved(&s.rectify, &mut sent.rectify) {
+            events.push(Event::Rectify(s.rectify.clone()));
+        }
         if moved(&s.speech, &mut sent.speech) {
             events.push(Event::Speech(s.speech.clone()));
         }
@@ -1009,6 +1149,7 @@ impl Engine {
 enum ModelHandle<'a> {
     Transcriber(&'a dyn Transcriber),
     Detector(&'a dyn BlockDetector),
+    Geometry(Arc<dyn GeometryEstimator>),
 }
 
 impl ModelHandle<'_> {
@@ -1016,6 +1157,7 @@ impl ModelHandle<'_> {
         match self {
             ModelHandle::Transcriber(t) => t.prepare(),
             ModelHandle::Detector(d) => d.prepare(),
+            ModelHandle::Geometry(g) => g.prepare(),
         }
     }
 
@@ -1023,6 +1165,7 @@ impl ModelHandle<'_> {
         match self {
             ModelHandle::Transcriber(t) => t.cancel_prepare(),
             ModelHandle::Detector(d) => d.cancel_prepare(),
+            ModelHandle::Geometry(g) => g.cancel_prepare(),
         }
     }
 }
@@ -1126,6 +1269,7 @@ mod tests {
                 d.fetch_add(1, Ordering::Relaxed);
                 None
             }),
+            geometry: Box::new(|_| None),
             voice: Box::new(|_| None),
         }
     }
@@ -1245,6 +1389,7 @@ mod tests {
                 Event::Reading(_) => "reading",
                 Event::Models(_) => "models",
                 Event::Config(_) => "config",
+                Event::Rectify(_) => "rectify",
                 Event::Speech(_) => "speech",
                 Event::Voices(_) => "voices",
                 Event::Frame { .. } => "frame",
@@ -1256,13 +1401,115 @@ mod tests {
             .collect()
     }
 
+    /// A geometry model that is ready and always sees the same tilt.
+    struct Tilted;
+
+    impl GeometryEstimator for Tilted {
+        fn phase(&self) -> Option<ModelPhase> {
+            Some(ModelPhase::Ready {
+                device: "CPU".into(),
+            })
+        }
+        fn ready(&self) -> bool {
+            true
+        }
+        fn estimate(&self, _: &image::RgbImage) -> Result<rectify::WarpParams> {
+            Ok(rectify::WarpParams {
+                roll: 8.0,
+                confidence: 0.98,
+                shear: 3.0,
+                kx: 0.15,
+                ky: 0.0,
+            })
+        }
+    }
+
+    #[test]
+    fn the_rectified_view_squares_an_image_up_and_takes_corners() {
+        use crate::rectify::RectifyState;
+        let path = image("rectify", 64, 48);
+        let (mut engine, _) = start(SourceSpec::Image(path.clone()), Config::default(), None);
+        let view = |e: &Event, want: &dyn Fn((usize, usize)) -> bool| matches!(e, Event::Capture(c) if c.value.view.is_some_and(want));
+        pump_until(&mut engine, |e| view(e, &|v| v == (64, 48)));
+        engine
+            .worker
+            .shared
+            .rectifier()
+            .set_estimator(Some(Arc::new(Tilted)));
+        assert_eq!(
+            engine.handle(Command::SetRectify { on: false }).unwrap(),
+            Reply::Unchanged
+        );
+        assert_eq!(
+            engine.handle(Command::SetRectify { on: true }).unwrap(),
+            Reply::Done
+        );
+        assert!(engine.config().rectify.enabled);
+        let seq = engine.numbered(FrameRef::Shown).unwrap().0;
+        // The one frame an image sends is estimated, locked on and shown again,
+        // squared up: another size, a new number.
+        let events = pump_until(&mut engine, |e| view(e, &|v| v != (64, 48)));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Rectify(r) if matches!(r.value.state, RectifyState::Locked { .. })
+        )));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, Event::Frame { seq: n } if *n > seq)));
+        let shown = engine.frame(FrameRef::Shown).unwrap();
+        assert_eq!(
+            engine.state().capture.value.view,
+            Some((shown.width, shown.height))
+        );
+        assert!(engine
+            .state()
+            .models
+            .value
+            .models
+            .iter()
+            .any(|m| m.kind == ModelKind::Geometry));
+        // A capture is of the squared-up picture.
+        engine.handle(Command::Freeze).unwrap();
+        assert_eq!(engine.captured().unwrap().width, shown.width);
+
+        // Corners by hand: the raw picture comes back to draw them on (and the
+        // capture goes), then the picture is cropped to them.
+        engine.handle(Command::EditCorners { on: true }).unwrap();
+        assert!(engine.captured().is_none());
+        pump_until(&mut engine, |e| view(e, &|v| v == (64, 48)));
+        let corners = [[8.0, 4.0], [56.0, 6.0], [58.0, 40.0], [6.0, 42.0]];
+        engine
+            .handle(Command::SetCorners {
+                corners: Some(corners),
+            })
+            .unwrap();
+        let events = pump_until(&mut engine, |e| view(e, &|v| v != (64, 48)));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Rectify(r) if r.value.state == RectifyState::Corners && r.value.corners == Some(corners)
+        )));
+        let (w, h) = engine.state().capture.value.view.unwrap();
+        assert!((48..=54).contains(&w) && (36..=40).contains(&h), "{w}x{h}");
+        assert!(engine
+            .handle(Command::SetCorners {
+                corners: Some([[0.0, 0.0], [900.0, 0.0], [900.0, 40.0], [0.0, 40.0]]),
+            })
+            .is_err());
+
+        // Off again: the picture as it is.
+        engine.handle(Command::SetRectify { on: false }).unwrap();
+        pump_until(&mut engine, |e| view(e, &|v| v == (64, 48)));
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn the_first_pump_sends_every_slice_and_then_only_changes() {
         let path = image("first", 8, 6);
         let (mut engine, counts) = start(SourceSpec::Image(path.clone()), Config::default(), None);
         let first = engine.pump(Instant::now());
         for kind in [
-            "stream", "capture", "blocks", "reading", "models", "config", "speech", "voices",
+            "stream", "capture", "blocks", "reading", "models", "config", "rectify", "speech",
+            "voices",
         ] {
             assert!(
                 kinds(&first).contains(&kind),

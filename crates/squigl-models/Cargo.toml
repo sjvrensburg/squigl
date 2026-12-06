@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Squigl's built-in models: GLM-OCR for reading and PP-DocLayoutV3 for block detection, on ONNX Runtime"
+description = "Squigl's built-in models: GLM-OCR for reading, PP-DocLayoutV3 for block detection and PP-DocLayoutV4's page geometry, on ONNX Runtime"
 
 # GLM-OCR (onnx-community q4f16 export) as a Transcriber and PP-DocLayoutV3 as a
 # BlockDetector, run through ONNX Runtime, WebGPU (Vulkan on Linux) with CPU
@@ -17,9 +17,10 @@ wgpu = "30"
 pollster = "1"
 squigl-engine = { path = "../squigl-engine" }
 squigl-misaki = { path = "../squigl-misaki" }
+squigl-rectify = { path = "../squigl-rectify" }
 anyhow.workspace = true
 log.workspace = true
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Contours/min-area-rect for the block detector (no default features: they pull
 # every image format and a text renderer).
 imageproc = { version = "0.27", default-features = false, features = ["rayon"] }

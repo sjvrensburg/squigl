@@ -206,6 +206,7 @@ fn snapshot(state: &EngineState) -> Vec<Event> {
         reading,
         models,
         config,
+        rectify,
         speech,
         voices,
     } = state;
@@ -216,6 +217,7 @@ fn snapshot(state: &EngineState) -> Vec<Event> {
         Event::Reading(reading.clone()),
         Event::Models(models.clone()),
         Event::Config(config.clone()),
+        Event::Rectify(rectify.clone()),
         Event::Speech(speech.clone()),
         Event::Voices(voices.clone()),
     ]

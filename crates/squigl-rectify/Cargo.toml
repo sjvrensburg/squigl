@@ -1,0 +1,9 @@
+[package]
+name = "squigl-rectify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Page geometry: the homography that squares a page or a screen up, from PP-DocLayoutV4's warp parameters or four corners, and the warp that applies it"
+
+[dependencies]

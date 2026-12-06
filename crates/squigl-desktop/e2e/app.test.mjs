@@ -814,3 +814,83 @@ describe("reading aloud", () => {
     assert.equal((await spoken()).length, before + 2, "nothing more after Stop");
   });
 });
+
+describe("squaring up", () => {
+  let s;
+  // The bar under the toolbar: what it says, and its buttons.
+  const bar = () =>
+    s.execute(`return document.querySelector('[aria-label="Square up"] [role=status]')?.textContent ?? null;`);
+  const press = async (label) => {
+    const button = await until(
+      () =>
+        s.execute(
+          `return [...document.querySelectorAll('header button, [aria-label="Square up"] button')].find((b) => b.textContent.includes(arguments[0]) && !b.disabled) ?? null;`,
+          label,
+        ),
+      `the ${label} button`,
+    );
+    await s.execute(`arguments[0].focus();`, button);
+    await s.press(""); // Enter
+  };
+  before(async () => {
+    const image = join(SCRATCH, "tilted.png");
+    writePng(image, 320, 160, (x, y) => PATCHES[Math.floor(y / 40) * 8 + Math.floor(x / 40)]);
+    // --dev-fake-geometry: a geometry model that is there at once and sees a tilt.
+    s = await Session.start(["--open", image, "--dev-probe", "--dev-fake-geometry"]);
+    await until(() => s.probe("drawn"), "the first frame", 30000);
+  });
+  after(() => s?.quit());
+
+  test("k squares the picture up: another shape, drawn as the engine has it", async () => {
+    assert.deepEqual((await s.probe("header")).view, [320, 160]);
+    assert.equal(await bar(), null);
+    await s.type(await canvas(s), "k");
+    await until(async () => (await bar()) === "Squared up.", "squared up");
+    const view = await until(async () => {
+      const v = (await s.probe("header"))?.view;
+      return v && (v[0] !== 320 || v[1] !== 160) ? v : null;
+    }, "the squared-up picture");
+    assert.ok(view[0] <= 320 && view[1] % 2 === 0, `${view}`);
+    // The patches' edges lie at a slant now, so a sample point may fall on one,
+    // where the magnifier's smoothing blends two colours: a few may differ, not
+    // more (a wrong frame differs nearly everywhere).
+    let last = [];
+    try {
+      await until(async () => (last = await misses(s)).length <= 8, "the drawn pixels to match", 10000);
+    } catch {
+      assert.fail(`${last.length} of 64 points differ, e.g. ${JSON.stringify(last.slice(0, 3))}`);
+    }
+  });
+
+  test("the corners are set from the keyboard, on the picture as the camera has it", async () => {
+    await press("Set the corners by hand");
+    await until(async () => (await bar())?.startsWith("Put the four corners"), "the corners asked for");
+    await until(async () => (await s.probe("header"))?.view[0] === 320, "the raw picture");
+    const handles = () => s.execute(`return document.querySelectorAll(".corners .handle").length;`);
+    await until(async () => (await handles()) === 4, "four handles");
+    const first = () =>
+      s.execute(`const c = document.querySelector(".corners .handle .dot"); return [+c.getAttribute("cx"), +c.getAttribute("cy")];`);
+    const [x0] = await first();
+    await s.execute(`document.querySelector(".corners .handle").focus();`);
+    await s.press(KEY.ArrowRight);
+    await s.press(KEY.ArrowRight);
+    await until(async () => (await first())[0] > x0, "the first corner moved right");
+    await press("Use these corners");
+    await until(async () => (await bar()) === "Squared up by the corners you set.", "the corners used");
+    // Four fifths of the picture each way, less the nudge: 256 by 128 or so.
+    const view = await until(async () => {
+      const v = (await s.probe("header"))?.view;
+      return v && v[0] < 320 ? v : null;
+    }, "the cropped picture");
+    assert.ok(Math.abs(view[0] - 256) <= 8 && Math.abs(view[1] - 128) <= 4, `${view}`);
+  });
+
+  test("k again shows the picture as it is", async () => {
+    await s.type(await canvas(s), "k");
+    await until(async () => (await bar()) === null, "the bar gone");
+    await until(async () => {
+      const v = (await s.probe("header"))?.view;
+      return v?.[0] === 320 && v[1] === 160;
+    }, "the raw picture");
+  });
+});

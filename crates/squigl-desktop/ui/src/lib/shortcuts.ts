@@ -37,6 +37,9 @@ export type Action =
   | "stop-speech"
   | "next-spoken"
   | "previous-spoken"
+  | "square-up"
+  | "square-up-again"
+  | "set-corners"
   | "save-picture"
   | "fullscreen"
   | "settings";
@@ -75,6 +78,9 @@ export const ACTIONS: { action: Action; label: string; key: string }[] = [
   { action: "stop-speech", label: "Stop reading aloud", key: "S" },
   { action: "next-spoken", label: "Read aloud from the next block", key: ">" },
   { action: "previous-spoken", label: "Read aloud from the previous block", key: "<" },
+  { action: "square-up", label: "Square up a page seen at an angle", key: "k" },
+  { action: "square-up-again", label: "Square up: look again", key: "K" },
+  { action: "set-corners", label: "Square up: set the corners by hand", key: "c" },
   { action: "save-picture", label: "Save the picture", key: "w" },
   { action: "fullscreen", label: "Full screen", key: "f" },
   { action: "settings", label: "Settings", key: "," },

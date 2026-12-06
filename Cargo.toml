@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/squigl-core",
     "crates/squigl-v4l2",
+    "crates/squigl-rectify",
     "crates/squigl-engine",
     "crates/squigl-models",
     "crates/squigl-misaki",
@@ -17,6 +18,7 @@ members = [
 default-members = [
     "crates/squigl-core",
     "crates/squigl-v4l2",
+    "crates/squigl-rectify",
     "crates/squigl-engine",
     "crates/squigl-models",
     "crates/squigl-misaki",

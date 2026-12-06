@@ -5523,6 +5523,7 @@ dependencies = [
  "serde",
  "serde_json",
  "squigl-core",
+ "squigl-rectify",
  "squigl-v4l2",
  "toml 1.1.6+spec-1.1.0",
  "ureq",
@@ -5556,10 +5557,15 @@ dependencies = [
  "sha2",
  "squigl-engine",
  "squigl-misaki",
+ "squigl-rectify",
  "tokenizers",
  "ureq",
  "wgpu",
 ]
+
+[[package]]
+name = "squigl-rectify"
+version = "0.10.0"
 
 [[package]]
 name = "squigl-speech"
