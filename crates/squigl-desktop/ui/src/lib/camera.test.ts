@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SLIDER_STEPS, fromSlider, toSlider, zoomBounds } from "./camera";
+import { SLIDER_STEPS, cameraLabels, fromSlider, toSlider, zoomBounds } from "./camera";
 import type { StreamSlice } from "./engine";
 
 const slice = (over: Partial<StreamSlice>): StreamSlice => ({
@@ -11,7 +11,31 @@ const slice = (over: Partial<StreamSlice>): StreamSlice => ({
   zoom_applied: 1,
   zoom_range: [1, 8],
   torch: false,
+  cameras: [],
+  camera: null,
   ...over,
+});
+
+describe("camera picker", () => {
+  it("names cameras by where they face, numbering only those that share a side", () => {
+    expect(
+      cameraLabels([
+        { id: "0", lens: "back" },
+        { id: "1", lens: "front" },
+        { id: "2", lens: "back" },
+        { id: "9", lens: "external" },
+      ]),
+    ).toEqual([
+      { id: "0", label: "Back camera 1" },
+      { id: "1", label: "Front camera" },
+      { id: "2", label: "Back camera 2" },
+      { id: "9", label: "External camera" },
+    ]);
+  });
+
+  it("gives the phone on USB its zoom range as the camera reports it", () => {
+    expect(zoomBounds(slice({ source: { kind: "usb" }, zoom_range: [0.6, 10] }))).toEqual([0.6, 10]);
+  });
 });
 
 describe("camera zoom", () => {

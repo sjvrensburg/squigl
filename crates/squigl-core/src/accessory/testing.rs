@@ -30,6 +30,8 @@ pub struct FakePhoneOptions {
     pub refuse: Option<&'static str>,
     /// Never say hello (an app that is not open).
     pub silent: bool,
+    /// Also list a front camera, "1", with no zoom and no torch.
+    pub front: bool,
 }
 
 impl Default for FakePhoneOptions {
@@ -39,6 +41,7 @@ impl Default for FakePhoneOptions {
             fps: 30,
             refuse: None,
             silent: false,
+            front: false,
         }
     }
 }
@@ -141,11 +144,16 @@ fn play(
             .chunks(16 * 1024)
             .all(|piece| to_host.send(piece.to_vec()).is_ok())
     };
+    let front = std::cell::Cell::new(false);
     let state = || {
         let (zoom, torch) = *camera.lock().expect("camera lock");
-        Message::CameraState(CameraState {
-            zoom: Some(zoom),
-            torch: Some(torch),
+        Message::CameraState(if front.get() {
+            CameraState::default()
+        } else {
+            CameraState {
+                zoom: Some(zoom),
+                torch: Some(torch),
+            }
         })
     };
     let hello = || {
@@ -154,13 +162,25 @@ fn play(
             app: "fake".into(),
             device: "fake phone".into(),
             android: 33,
-            cameras: vec![Camera {
-                id: "0".into(),
-                lens: Lens::Back,
-                sizes: options.sizes.clone(),
-                zoom: Some(ZOOM_RANGE),
-                torch: true,
-            }],
+            cameras: {
+                let mut cameras = vec![Camera {
+                    id: "0".into(),
+                    lens: Lens::Back,
+                    sizes: options.sizes.clone(),
+                    zoom: Some(ZOOM_RANGE),
+                    torch: true,
+                }];
+                if options.front {
+                    cameras.push(Camera {
+                        id: "1".into(),
+                        lens: Lens::Front,
+                        sizes: options.sizes.clone(),
+                        zoom: None,
+                        torch: false,
+                    });
+                }
+                cameras
+            },
         })
     };
     let mut incoming = Reassembler::default();
@@ -184,6 +204,9 @@ fn play(
                             message: format!("the fake phone refuses: {code}"),
                         }))
                     } else {
+                        front.set(start.camera == "1");
+                        // A camera starts at 1x with its torch off.
+                        *camera.lock().expect("camera lock") = (ZOOM_RANGE.0, false);
                         let asked = (start.width, start.height);
                         let (w, h) = if options.sizes.contains(&asked) {
                             asked

@@ -14,6 +14,7 @@
     type Command,
     type Config,
     type DisplayMode,
+    type SourceSpec,
     type Event,
     type ReadingSlice,
     type SpeechSlice,
@@ -24,7 +25,7 @@
   import type { HistoryEntry, ModelStatus, ReadResult } from "./lib/reading";
   import { coverStrokes } from "./lib/erase";
   import { outline } from "./lib/selection";
-  import { SLIDER_STEPS, fromSlider, toSlider, zoomBounds } from "./lib/camera";
+  import { SLIDER_STEPS, cameraLabels, fromSlider, toSlider, zoomBounds } from "./lib/camera";
   import { FrameClient, type FrameHeader, type Viewport } from "./lib/frames";
   import { MODES, modeLabel } from "./lib/modes";
   import { Renderer, type FrameRenderer } from "./lib/renderer";
@@ -52,6 +53,7 @@
   import Save from "@lucide/svelte/icons/save";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import Smartphone from "@lucide/svelte/icons/smartphone";
+  import SwitchCamera from "@lucide/svelte/icons/switch-camera";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
 
   // The modes the toolbar cycles through; "custom" is reached in Settings.
@@ -93,6 +95,9 @@
   let failure = $state<string | null>(null);
   let settingsOpen = $state(false);
   let pairOpen = $state(false);
+  // What "the phone" is for this run (the one on USB, unless the command line
+  // named an ADB device): what Use phone goes back to.
+  let phoneSource = $state<SourceSpec>({ kind: "usb" });
   let dropping = $state(false);
 
   let renderer: FrameRenderer | null = null;
@@ -126,6 +131,8 @@
         switch (stream?.source.kind) {
           case "phone":
             return "Connecting to the phone…";
+          case "usb":
+            return "Looking for the phone…";
           case "network":
             return "Waiting for the paired phone…";
           default:
@@ -641,6 +648,9 @@
   }
 
   onMount(() => {
+    invoke<SourceSpec>("phone_source")
+      .then((source) => (phoneSource = source))
+      .catch(() => {});
     const resize = () => {
       canvas.width = Math.round(canvas.clientWidth * window.devicePixelRatio);
       canvas.height = Math.round(canvas.clientHeight * window.devicePixelRatio);
@@ -737,6 +747,20 @@
         {/each}
       </select>
     </label>
+    {#if stream && stream.cameras.length > 1}
+      <label>
+        <SwitchCamera class="icon" /><span class="named">Camera</span>
+        <select
+          value={stream.camera ?? ""}
+          onchange={(e) =>
+            dispatch({ type: "use-camera", id: e.currentTarget.value }).catch((e) => say(String(e)))}
+        >
+          {#each cameraLabels(stream.cameras) as camera}
+            <option value={camera.id}>{camera.label}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
     {#if cameraZoom && stream}
       <label>
         <Camera class="icon" /><span class="named">Camera zoom</span>
@@ -768,8 +792,8 @@
         onchange={onFilePicked}
       />
     </label>
-    {#if stream && stream.source.kind !== "phone"}
-      <button onclick={() => dispatch({ type: "use-source", source: { kind: "phone" } })}>
+    {#if stream && stream.source.kind !== phoneSource.kind}
+      <button onclick={() => dispatch({ type: "use-source", source: phoneSource })}>
         <Smartphone class="icon" /><span class="long">Use phone</span>
       </button>
     {/if}

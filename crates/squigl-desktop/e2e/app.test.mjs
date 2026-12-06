@@ -447,6 +447,72 @@ describe("a paired phone's camera", () => {
   });
 });
 
+describe("the phone on USB", () => {
+  let s;
+  // What the fake phone (--dev-fake-usb: squigl-core's, over an in-memory link) has
+  // been asked to do: its camera's zoom and torch, and the camera of each start.
+  const phone = () => s.execute(`return window.__TAURI_INTERNALS__.invoke("dev_usb_phone");`);
+  const inHeader = (tag, text) =>
+    s.execute(
+      `return [...document.querySelectorAll("header " + arguments[0])].find((e) => e.textContent.includes(arguments[1])) ?? null;`,
+      tag,
+      text,
+    );
+  before(async () => {
+    s = await Session.start(["--test-pattern", "--dev-fake-usb", "--dev-probe"]);
+  });
+  after(() => s?.quit());
+
+  test("shows its picture, and its zoom and torch reach it", async () => {
+    const torch = await until(() => inHeader("button", "Torch"), "the torch button", 30000);
+    assert.equal(await status(s), "Live");
+    await until(async () => (await s.probe("header"))?.view[0] === 480, "the phone's picture");
+    await s.execute(`arguments[0].focus();`, torch);
+    await s.press("\uE007"); // Enter
+    await until(async () => (await phone())?.torch === true, "the torch on at the phone");
+    await until(
+      async () => (await s.attribute(torch[ELEMENT], "aria-pressed")) === "true",
+      "the button pressed",
+    );
+    const label = (await inHeader("label", "Camera zoom"))[ELEMENT];
+    await s.execute(`arguments[0].querySelector("input").focus();`, { [ELEMENT]: label });
+    await s.press(KEY.End);
+    await until(async () => (await phone())?.zoom === 8, "the phone at 8x");
+    await until(async () => (await s.text(label)).includes("8.0×"), "8.0× shown");
+  });
+
+  test("switches to its other camera, which has neither, and back", async () => {
+    const picker = () =>
+      s.execute(
+        `const label = [...document.querySelectorAll("header label")].find((l) => l.querySelector(".named")?.textContent === "Camera");
+         return label ? [...label.querySelectorAll("option")].map((o) => o.textContent) : null;`,
+      );
+    assert.deepEqual(await picker(), ["Back camera", "Front camera"]);
+    const choose = (id) =>
+      s.execute(
+        `const label = [...document.querySelectorAll("header label")].find((l) => l.querySelector(".named")?.textContent === "Camera");
+         const select = label.querySelector("select");
+         select.value = arguments[0];
+         select.dispatchEvent(new Event("change", { bubbles: true }));`,
+        id,
+      );
+    await choose("1");
+    await until(async () => (await phone())?.starts.at(-1) === "1", "the front camera started");
+    await until(async () => (await inHeader("button", "Torch")) === null, "no torch button");
+    assert.equal(await inHeader("label", "Camera zoom"), null);
+    await until(async () => (await status(s)) === "Live", "Live on the front camera");
+
+    await choose("0");
+    await until(async () => (await phone())?.starts.at(-1) === "0", "the back camera started");
+    // Where it was left: 8x, torch on.
+    await until(async () => {
+      const now = await phone();
+      return now?.zoom === 8 && now?.torch === true;
+    }, "the back camera as it was left");
+    await until(() => inHeader("button", "Torch"), "the torch button back");
+  });
+});
+
 /**
  * An OpenAI-compatible backend: answers each read with the size of the image it
  * was sent ("seen WxH"), the size a wavering token, so the page's marks show.

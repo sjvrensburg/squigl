@@ -22,7 +22,9 @@ the phone.
 > the egui window of 0.10 is gone and the Tauri app is now `squigl`; the phone link is
 > moving from ADB and Wi-Fi pairing to USB accessory mode with a companion Android app;
 > installers come after that. Until then the last release, 0.10, is the one to install,
-> and what follows describes `main` built from source.
+> and what follows describes `main` built from source. The USB link works today (see
+> "The phone over USB" below) and is what `squigl` uses; ADB and pairing are still
+> there and go next.
 
 ## How it works
 
@@ -156,6 +158,35 @@ Sizes that aren't a multiple of 8 in both dimensions (e.g. 4000x2250) are listed
 phone but unusable: scrcpy rounds them for the encoder and the camera then refuses the
 rounded size. `--list-sizes` marks these; `--resolution max` skips them.
 
+### The phone over USB
+
+The new way to reach the phone needs no Developer options on Linux and no network: the
+phone goes into Android's accessory mode and talks to squigl's own app on it.
+
+1. Put the **Squigl camera** app on the phone. It is built from `android/`
+   (`cd android && ./gradlew assembleDebug`, then
+   `adb install app/build/outputs/apk/debug/app-debug.apk`; CI attaches the APK to each
+   run as `squigl-camera-debug-apk`). A release will carry a signed one.
+2. Linux: let your user open a phone in accessory mode, once:
+   `sudo cp contrib/70-squigl.rules /etc/udev/rules.d/ && sudo udevadm control --reload`.
+   (With USB debugging on, the phone is open to you already and this is not needed.)
+   Windows: USB debugging has to be on, and the accessory needs a WinUSB driver, which
+   the installer will carry; until then see `spikes/s9-aoa/windows`.
+3. Plug the phone in and start `squigl` (or `squigl-cli --usb`). The first time, the
+   phone asks whether to open Squigl camera for the accessory: tick **Always open** and
+   say yes, and allow the camera. After that it starts by itself, screen off included.
+
+```
+./target/release/squigl-cli --usb --list-sizes
+./target/release/squigl-cli --usb --resolution max --device /dev/video10
+./target/release/squigl-cli --usb --camera 1 --zoom 2 --torch
+./target/release/squigl-cli --usb-selftest          # checks the link, a PASS or FAIL line each
+```
+
+Over USB a size need not be a multiple of 8, zoom is any ratio in the camera's range,
+and **Stop** in the app is respected: nothing reconnects until you ask. It has been
+run on one phone so far (a Galaxy A30s on Android 13); reports from others are welcome.
+
 ### The app (`squigl`)
 
 `squigl` shows the phone's picture in a window, with no V4L2 device needed.
@@ -167,8 +198,11 @@ rounded size. `--list-sizes` marks these; `--resolution max` skips them.
 ./target/release/squigl --replay desk.sqrec    # a recording (see below)
 ```
 
-When no phone can be reached the window says why in plain words -- no `adb`, no phone,
-USB debugging not yet allowed, the camera in use -- with what to do about it, and
+`squigl` reaches the phone over USB as above; `--serial` or `--connect` still gets the
+ADB phone. With several cameras the toolbar has a **Camera** picker.
+
+When no phone can be reached the window says why in plain words -- no phone, the app
+not answering, the camera in use or not allowed, stopped on the phone -- with what to do about it, and
 offers to open an image instead. **Open image…**, pasting a picture, or dropping a
 file on the window (PNG, JPEG, TIFF or WebP; a phone photo is turned upright by its
 EXIF orientation) shows that instead of the phone; dropping a `.sqrec` plays it. **Use

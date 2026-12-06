@@ -110,6 +110,11 @@ pub enum Command {
     SetFacing {
         facing: Facing,
     },
+    /// The camera of the phone on USB with this id (one of
+    /// [`StreamSlice::cameras`]).
+    UseCamera {
+        id: String,
+    },
     /// The phone's own zoom (see [`crate::stream::Shared::set_zoom`]); a change
     /// goes live, since the capture no longer shows what the camera sees.
     SetZoom {
@@ -292,6 +297,17 @@ pub struct StreamSlice {
     /// The camera's zoom range, once the phone has reported it.
     pub zoom_range: Option<(f32, f32)>,
     pub torch: bool,
+    /// The cameras of the phone on USB, once its app has listed them, and the id
+    /// of the one in use: what a camera picker shows. Empty for other sources.
+    pub cameras: Vec<CameraChoice>,
+    pub camera: Option<String>,
+}
+
+/// One camera to pick from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CameraChoice {
+    pub id: String,
+    pub lens: squigl_core::accessory::wire::Lens,
 }
 
 /// A frozen frame.
@@ -640,6 +656,17 @@ impl Engine {
         self.notice(Level::Info, "phone paired");
     }
 
+    /// Shows the phone at the other end of this accessory link, in place of one
+    /// found on USB (see [`crate::stream::Shared::attach`]).
+    pub fn attach(
+        &mut self,
+        reader: Box<dyn squigl_core::accessory::LinkReader>,
+        writer: Box<dyn squigl_core::accessory::LinkWriter>,
+    ) {
+        self.capture = None;
+        self.worker.shared.attach(reader, writer);
+    }
+
     /// Stops the stream worker (shutting a phone session down); the engine is done.
     pub fn stop(&mut self) {
         self.worker.stop();
@@ -683,6 +710,18 @@ impl Engine {
                     Reply::Unchanged
                 } else {
                     self.worker.shared.set_facing(facing);
+                    Reply::Done
+                }
+            }
+            Command::UseCamera { id } => {
+                let shared = &self.worker.shared;
+                if shared.usb_camera().is_some_and(|c| c.id == id)
+                    || !shared.usb_cameras().iter().any(|c| c.id == id)
+                {
+                    Reply::Unchanged
+                } else {
+                    self.capture = None;
+                    self.worker.shared.use_camera(&id);
                     Reply::Done
                 }
             }
@@ -996,6 +1035,19 @@ fn stream_slice(shared: &Shared, now: Instant) -> StreamSlice {
         zoom_applied: shared.zoom_applied(),
         zoom_range: shared.zoom_range(),
         torch: shared.torch(),
+        cameras: if shared.source() == SourceSpec::Usb {
+            shared
+                .usb_cameras()
+                .into_iter()
+                .map(|c| CameraChoice {
+                    id: c.id,
+                    lens: c.lens,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        camera: shared.usb_camera().map(|c| c.id),
     }
 }
 

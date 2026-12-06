@@ -1,7 +1,24 @@
 // The camera's own zoom, as the toolbar's slider moves it: on a logarithmic scale,
 // since ranges run from 8x to 100x and each step should look like the same change.
 
-import type { StreamSlice } from "./engine";
+import type { CameraChoice, StreamSlice } from "./engine";
+
+/**
+ * What to call each camera in a picker: which way it faces, numbered where a
+ * phone has several facing the same way.
+ */
+export function cameraLabels(cameras: CameraChoice[]): { id: string; label: string }[] {
+  const name = { back: "Back camera", front: "Front camera", external: "External camera" };
+  const seen = { back: 0, front: 0, external: 0 };
+  return cameras.map((camera) => {
+    const several = cameras.filter((c) => c.lens === camera.lens).length > 1;
+    seen[camera.lens] += 1;
+    return {
+      id: camera.id,
+      label: several ? `${name[camera.lens]} ${seen[camera.lens]}` : name[camera.lens],
+    };
+  });
+}
 
 /** The zoom range a slider offers, if the camera has one worth a slider. */
 export function zoomBounds(stream: StreamSlice | null): [number, number] | null {

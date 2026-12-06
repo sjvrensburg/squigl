@@ -91,6 +91,12 @@ struct Args {
     #[arg(long, hide = true)]
     dev_fake_phone: bool,
 
+    /// Development aid: the phone on USB played by squigl-core's fake (colour bars;
+    /// a back camera with zoom and a torch, and a front one with neither);
+    /// `dev_usb_phone` says what it has been asked to do.
+    #[arg(long, hide = true)]
+    dev_fake_usb: bool,
+
     /// Development aid: zoom the page by this factor, as the OS text size would.
     #[arg(long, hide = true, value_name = "FACTOR")]
     dev_text_scale: Option<f64>,
@@ -250,6 +256,40 @@ fn pair_fake_phone(host: &Host, decoder: squigl_core::decode::Backend) -> DevPho
             DevPhone::default()
         }
     }
+}
+
+/// The phone `--dev-fake-usb` plugged in.
+#[derive(Default)]
+struct DevUsbPhone(std::sync::Mutex<Option<squigl_core::accessory::testing::FakePhone>>);
+
+/// What the fake phone on USB is at, for a test: its camera's zoom and torch, and
+/// the camera each start asked for.
+#[derive(serde::Serialize)]
+struct DevUsbState {
+    zoom: f32,
+    torch: bool,
+    starts: Vec<String>,
+}
+
+#[tauri::command]
+fn dev_usb_phone(phone: State<'_, DevUsbPhone>) -> Option<DevUsbState> {
+    phone.0.lock().unwrap().as_ref().map(|p| {
+        let (zoom, torch) = p.camera();
+        DevUsbState {
+            zoom,
+            torch,
+            starts: p.starts().into_iter().map(|s| s.camera).collect(),
+        }
+    })
+}
+
+/// What "the phone" is for this run: the one on USB, or the ADB one when the
+/// command line named it (`--serial`, `--connect`).
+struct PhoneSource(SourceSpec);
+
+#[tauri::command]
+fn phone_source(source: State<'_, PhoneSource>) -> SourceSpec {
+    source.0.clone()
 }
 
 /// Where Save puts pictures and readings: the pictures folder's `squigl`.
@@ -516,11 +556,18 @@ fn main() -> anyhow::Result<()> {
         probe: args.dev_probe,
         snapshot_path: args.dev_snapshot_path,
     };
+    // The phone is the one on USB (the accessory link); naming an ADB device on
+    // the command line still gets ADB, until that goes.
+    let phone = if args.serial.is_some() || args.connect.is_some() {
+        SourceSpec::Phone
+    } else {
+        SourceSpec::Usb
+    };
     let source = match (args.open, args.replay) {
         (Some(path), _) => SourceSpec::Image(path),
         (None, Some(path)) => SourceSpec::Replay(path),
         (None, None) if args.test_pattern => SourceSpec::TestPattern,
-        (None, None) => SourceSpec::Phone,
+        (None, None) => phone.clone(),
     };
     let (mut config, config_file) = match args.dev_config {
         Some(file) => (Config::default(), file),
@@ -584,6 +631,17 @@ fn main() -> anyhow::Result<()> {
     } else {
         DevPhone::default()
     };
+    let dev_usb = DevUsbPhone::default();
+    if args.dev_fake_usb {
+        use squigl_core::accessory::testing::{FakePhone, FakePhoneOptions};
+        let (reader, writer, fake) = FakePhone::start(FakePhoneOptions {
+            sizes: vec![(480, 360)],
+            front: true,
+            ..FakePhoneOptions::default()
+        });
+        host.attach(reader, writer);
+        *dev_usb.0.lock().unwrap() = Some(fake);
+    }
     let frames = transport::start(host.clone())?;
     log::info!("frames on ws://127.0.0.1:{}", frames.port);
 
@@ -624,6 +682,8 @@ fn main() -> anyhow::Result<()> {
         .manage(pairing)
         .manage(dev)
         .manage(dev_phone)
+        .manage(dev_usb)
+        .manage(PhoneSource(phone))
         .manage(spoken)
         .invoke_handler(tauri::generate_handler![
             dispatch,
@@ -642,6 +702,8 @@ fn main() -> anyhow::Result<()> {
             dev_save_snapshot,
             dev_reference,
             dev_phone_camera,
+            dev_usb_phone,
+            phone_source,
             dev_spoken
         ])
         .build(tauri::generate_context!())?;

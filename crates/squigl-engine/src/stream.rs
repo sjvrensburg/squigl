@@ -1693,6 +1693,47 @@ mod tests {
     }
 
     #[test]
+    fn another_camera_of_the_phone_on_usb_is_a_restart_away() {
+        let w = worker(SourceSpec::TestPattern);
+        let phone = attach(
+            &w,
+            FakePhoneOptions {
+                sizes: vec![(480, 360)],
+                front: true,
+                ..Default::default()
+            },
+        );
+        wait_for(|| phone.starts().len() == 1 && w.shared.usb_cameras().len() == 2);
+        assert_eq!(w.shared.usb_camera().unwrap().id, "0");
+        assert!(w.shared.capabilities().facing, "there is another camera");
+        assert!(w.shared.set_zoom(3.0));
+
+        w.shared.use_camera("1");
+        wait_for(|| phone.starts().len() == 2);
+        assert_eq!(phone.starts()[1].camera, "1");
+        assert_eq!(w.shared.usb_camera().unwrap().id, "1");
+        // The front camera has neither zoom nor torch, and is asked for neither.
+        wait_for(|| matches!(w.shared.status(), Status::Streaming { width: 480, .. }));
+        assert_eq!(
+            w.shared.capabilities(),
+            Capabilities {
+                zoom: false,
+                torch: false,
+                facing: true
+            }
+        );
+        assert_eq!(w.shared.zoom(), 1.0);
+        assert_eq!(phone.camera(), (1.0, false));
+
+        // Back again, by which way it faces: at the zoom it was left at.
+        w.shared.set_facing(Facing::Front);
+        w.shared.set_facing(Facing::Back);
+        wait_for(|| phone.starts().len() >= 3 && phone.camera().0 == 3.0);
+        assert_eq!(phone.starts().last().unwrap().camera, "0");
+        assert_eq!(phone.camera().0, 3.0);
+    }
+
+    #[test]
     fn the_configured_size_is_asked_of_the_phone_on_usb() {
         let w = Worker::start(
             StreamConfig {
