@@ -167,7 +167,7 @@ impl Config {
             "# squigl settings: edit here or in the window's Settings. Each [[backends]]\n\
              # entry is one choice in the window; the first is selected at startup.\n\
              # [layout] is the block detector, [prompts] what the models are asked,\n\
-             # [ui] the egui window, [display] and [magnifier] the magnifier's view,\n\
+             # [ui] how readings look, [display] and [magnifier] the magnifier's view,\n\
              # [desktop] the desktop app, [speech] reading aloud.\n\n{}",
             toml::to_string_pretty(self).expect("config serialises")
         )

@@ -81,8 +81,8 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 /// How a front end wants its built-in models.
 #[derive(Clone)]
 pub struct ModelContext {
-    /// Prepare (find, download if needed, load) as soon as built. The egui window
-    /// does; a front end that asks first leaves it to [`crate::transcribe::Transcriber::prepare`].
+    /// Prepare (find, download if needed, load) as soon as built; a front end that
+    /// asks the person first leaves it to [`crate::transcribe::Transcriber::prepare`].
     pub eager: bool,
     pub notify: Notify,
 }

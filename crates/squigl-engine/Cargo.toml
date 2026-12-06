@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 description = "Squigl's UI-independent logic: the camera worker, selection geometry, rendering, erasing, enhancement, readings and config"
 
-# No UI toolkit, no ONNX Runtime, no Typst: those implement this crate's traits
+# No UI toolkit and no ONNX Runtime: those implement this crate's traits
 # from the outside, so any front end can sit on top of it.
 [dependencies]
 squigl-core = { path = "../squigl-core" }

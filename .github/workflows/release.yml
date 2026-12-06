@@ -2,10 +2,11 @@ name: Release
 
 # Tag `vX.Y.Z` -> a GitHub release with:
 #   squigl-vX.Y.Z-x86_64-linux.tar.gz    squigl, squigl-cli, libwebgpu_dawn.so, docs, contrib/
-#   squigl-vX.Y.Z-x86_64.AppImage        the GUI as one file (contrib/appimage/build.sh)
 #   squigl-models-vX.Y.Z.tar.gz          the built-in models (~780 MB), extract to models/
 # Extracting both into one directory gives squigl the models beside the binary, with no
-# download at first run. The model archive is built by squigl-models' fetch_models example, so
+# download at first run. `squigl` is the Tauri app: it needs the system's WebKitGTK 4.1
+# (and speech-dispatcher, ALSA). Installers (deb/rpm, Windows) are the restructure's
+# Phase 4; until then this archive is all a tag publishes. The model archive is built by squigl-models' fetch_models example, so
 # it is verified against the same checksums the app enforces.
 
 on:
@@ -31,12 +32,20 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nasm libclang-dev pkg-config libxkbcommon-dev libwayland-dev
+          sudo apt-get install -y --no-install-recommends nasm libclang-dev pkg-config \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev libxdo-dev \
+            libspeechd-dev libasound2-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.1
+          cache: npm
+          cache-dependency-path: crates/squigl-desktop/ui/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
 
       # Tag builds are not on the default branch, so the cache must be told to save;
-      # one shared key keeps every release warm (Typst alone is minutes of compile).
+      # one shared key keeps every release warm.
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release
@@ -49,8 +58,15 @@ jobs:
           curl -fsSL -o .cache/scrcpy-server.jar \
             "https://github.com/Genymobile/scrcpy/releases/download/v${version}/scrcpy-server-v${version}"
 
+      # Tauri embeds the built UI.
+      - name: Web UI
+        working-directory: crates/squigl-desktop/ui
+        run: |
+          npm ci
+          npm run build
+
       - name: Build
-        run: cargo build --release -p squigl-cli -p squigl-egui
+        run: cargo build --release --locked -p squigl-cli -p squigl-desktop
 
       - name: Package binaries
         id: pkg
@@ -67,20 +83,6 @@ jobs:
           echo "archive=dist/${name}.tar.gz" >> "$GITHUB_OUTPUT"
           echo "name=${name}" >> "$GITHUB_OUTPUT"
 
-      - name: Build AppImage
-        id: appimage
-        env:
-          # appimagetool is itself an AppImage; the runner has no FUSE.
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: |
-          curl -fsSL -o appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool" | sha256sum -c
-          chmod +x appimagetool
-          out=$(APPIMAGETOOL="$PWD/appimagetool" contrib/appimage/build.sh dist | tail -1)
-          echo "file=${out}" >> "$GITHUB_OUTPUT"
-          rm appimagetool
-
       - name: Package models
         id: model
         env:
@@ -95,7 +97,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum *.tar.gz *.AppImage > SHA256SUMS.txt
+          sha256sum *.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Smoke test the archive
@@ -103,13 +105,11 @@ jobs:
           mkdir -p /tmp/smoke && tar -C /tmp/smoke -xzf "${{ steps.pkg.outputs.archive }}"
           /tmp/smoke/${{ steps.pkg.outputs.name }}/squigl-cli --version
           /tmp/smoke/${{ steps.pkg.outputs.name }}/squigl --help > /dev/null
-          APPIMAGE_EXTRACT_AND_RUN=1 "${{ steps.appimage.outputs.file }}" --help > /dev/null
 
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             ${{ steps.pkg.outputs.archive }}
-            ${{ steps.appimage.outputs.file }}
             ${{ steps.model.outputs.archive }}
             dist/SHA256SUMS.txt
           generate_release_notes: true

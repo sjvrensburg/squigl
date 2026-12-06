@@ -193,8 +193,7 @@ pub const KOKORO: ModelSpec = ModelSpec {
     ],
 };
 
-/// Everything the `fetch_models` example (and egui's `--fetch-model`) fetches: the
-/// reading models, not Kokoro.
+/// Everything the `fetch_models` example fetches: the reading models, not Kokoro.
 pub const ALL: &[&ModelSpec] = &[&GLM_OCR, &DOC_LAYOUT];
 
 /// The directories a model named `name` is searched for in, in order.

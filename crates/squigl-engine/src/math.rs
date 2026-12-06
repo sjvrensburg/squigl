@@ -1,7 +1,7 @@
 //! A reading's maths as MathML, for a front end that shows readings as text
 //! (roadmap spike S7 chose `math-core`): the reading split into text and maths at
-//! `$…$`, `$$…$$`, `\(…\)` and `\[…\]` (as `squigl-math` splits it for Typst), each
-//! maths segment converted to MathML Core. A command nothing defines (models
+//! `$…$`, `$$…$$`, `\(…\)` and `\[…\]`, each maths
+//! segment converted to MathML Core. A command nothing defines (models
 //! invent `\softmax`, `\Var`) is taken as an operator name; maths that still fails
 //! (an unclosed group, `x^`) stays as its source text.
 

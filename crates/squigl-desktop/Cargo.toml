@@ -7,6 +7,11 @@ repository.workspace = true
 description = "Squigl's desktop app: a Tauri 2 window (web UI) over squigl-engine"
 publish = false
 
+# The app is `squigl`; the crate keeps its name (it is the desktop front end).
+[[bin]]
+name = "squigl"
+path = "src/main.rs"
+
 [features]
 # Serve the built UI (ui/dist, embedded) rather than Vite's dev server at devUrl.
 # On by default so a plain `cargo build` makes a working app; for hot reload run
@@ -18,7 +23,7 @@ custom-protocol = ["tauri/custom-protocol"]
 # openh264's 18 (single-threaded, which caps it there). Linux only, as for the
 # other front ends.
 ffmpeg = ["squigl-core/ffmpeg"]
-# The built-in models, as in the egui window (GLM-OCR for reading, PP-DocLayoutV3 for
+# The built-in models (GLM-OCR for reading, PP-DocLayoutV3 for
 # blocks; ONNX Runtime, downloaded prebuilt at build time). The models themselves
 # download only when the person agrees (Command::PrepareModel).
 local-model = ["dep:squigl-models", "squigl-speech?/kokoro"]
