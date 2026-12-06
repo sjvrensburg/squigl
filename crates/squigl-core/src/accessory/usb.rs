@@ -214,7 +214,9 @@ pub fn accessory_present() -> bool {
 /// the person opens the app, or unplugs the cable and plugs it in again).
 pub fn reset_accessory() -> Result<bool> {
     #[cfg(windows)]
-    return Ok(false);
+    {
+        Ok(false)
+    }
     #[cfg(not(windows))]
     {
         let Some(accessory) = devices()?.into_iter().find(is_accessory) else {
