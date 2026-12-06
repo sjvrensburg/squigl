@@ -33,9 +33,13 @@ encoder's: they say nothing about how much the link carries.
   openh264: the stream is one squigl already reads.
 - The requests also work sent through an interface handle (`S9_INTERFACES_ONLY=1`),
   the only way Windows allows.
-- No udev rule was needed, because ADB was on in both modes (`uaccess` comes with the
-  debug interface). With debugging off the rule below is still expected to be needed:
-  not tested yet.
+- With USB debugging on, no udev rule was needed: `uaccess` comes with the debug
+  interface, in both modes.
+- **With USB debugging off** the phone is one MTP interface (`04e8:6860`, `ff/ff/00`),
+  open to the logged-in user, and the switch works from it. It comes back as
+  `18d1:2d00`, which the user may not open (`other::r--`): the udev rule below is
+  needed, and with it nothing else is. (Streaming in that state was not seen, for want
+  of root to add the rule.)
 - The app came up by itself each time once "always open for this accessory" had been
   ticked.
 - `adb shell svc usb setFunctions mtp` takes the phone out of accessory mode without
@@ -43,8 +47,8 @@ encoder's: they say nothing about how much the link carries.
 - At 3840x2160 the camera's timestamps covered 49 s in 8 s of stream: a jump in the
   clock somewhere, to look at if 4K matters.
 
-Still to do on Linux: debugging off (MTP, and charging only), a busy picture at a high
-bitrate, unplugging, and the app killed mid-stream.
+Still to do on Linux: a stream with debugging off once the rule is in, "charging
+only", a busy picture at a high bitrate, unplugging, and the app killed mid-stream.
 
 ## What is here
 
@@ -124,6 +128,31 @@ passed through, USB debugging on. The whole log is `windows/s9-probe.log`.
   median 33.5, 95% 39.4, max 43.8 ms, ping median 0.6 ms. Secure Boot does not mind: no
   new kernel code is involved.
 - The package and certificate came out again cleanly (`probe.ps1 -Remove`).
+
+**With USB debugging off** (a second run, `windows/s9-probe-debugging-off.log`; the
+phone's setting was changed over adb, and the run's order is untidy because the phone
+began it in accessory mode): Windows gives the whole phone, now not a composite
+device, to its MTP driver (`WUDFWpdMtp`, `wpdmtp.inf`), and nothing can be claimed
+("incompatible driver is installed for this device"): the requests cannot be sent. The
+accessory without ADB, `USB\VID_18D1&PID_2D00`, also has no driver until the package
+is installed, which then binds to it.
+
+Is there another way in with debugging off? Not one worth shipping, as far as could be
+found (2026-12-06):
+
+- Google's own Android Auto head unit emulator uses AOA on Windows and says it "might
+  require installation of the WinUSB driver against your mobile device"
+  (developer.android.com/training/cars/testing/dhu). scrcpy's OTG mode, made for
+  debugging-off phones, is got working on Windows by replacing the phone's driver with
+  Zadig (Genymobile/scrcpy#3654, #5745).
+- The hub's `IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION` overwrites the request type
+  and number (Microsoft's `USB_DESCRIPTOR_REQUEST` page): only descriptor reads.
+- UsbDk has had no release since 2020, libusb proposes dropping it (libusb#1804), and
+  it is reported to hang Windows 11 24H2 at boot (daynix/UsbDk#134). libusb's wiki
+  calls libusb-win32's filter mode "not good".
+- Replacing the phone's own driver with WinUSB works, per phone model, as admin, and
+  takes file transfer away from that phone on that PC. A package that matched every
+  MTP interface instead would take it from every phone and camera.
 
 What this leaves for a product on Windows:
 
