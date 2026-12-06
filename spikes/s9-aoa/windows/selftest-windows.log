@@ -1,0 +1,19 @@
+# squigl-cli --usb-selftest in the Windows 11 VM, 2026-12-06 (the CLI as CI built it for #53;
+# vm_probe.py --selftest). The whole log, with RUST_LOG=debug, was 1500 lines: these are its
+# system and verdict sections and the driver step's results.
+=== System  [22:49:11.126]
+Microsoft Windows 11 Enterprise Evaluation build 26300, PowerShell 5.1.26100.9444, as nt authority\system
+catalog version 2: signature Valid Signature verified.
+driver installed: True
+=== Verdict  [22:50:03.076]
+LIST: exit code 0
+SELFTEST: exit code 0
+PASS connect: samsung SM-A307FN (Android API 33), app 0.1.0, 2 camera(s), after 23 ms
+PASS stream at the usual size: 171 frames of 1920x1080 in 6.0 s (28.4 a second), longest gap 55 ms
+PASS zoom: to 2x reported: true; back reported: true
+PASS torch: on reported: true; off reported: true
+PASS stream at the largest size: 139 frames of 4000x2250 in 5.0 s (27.8 a second), longest gap 43 ms
+PASS camera 1 (front): 79 frames of 1920x1080 in 3.0 s (26.1 a second), longest gap 41 ms
+PASS record and replay: recorded 81 frames, played back 79 at 1920x1080
+PASS a second session on the same link: hello after 355 ms; 51 frames of 1920x1080 in 2.0 s (25.1 a second), longest gap 41 ms
+DONE

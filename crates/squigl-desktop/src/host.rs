@@ -86,8 +86,6 @@ enum Request {
     Frame(FrameRequest, Sender<Option<FrameReply>>),
     Lut(Sender<LutReply>),
     Reference(usize, usize, Sender<Option<[u8; 3]>>),
-    /// A phone that paired over the network, to show.
-    Pair(Box<squigl_core::WebrtcSource>),
     /// An accessory link to show the phone at the other end of.
     Attach(
         Box<(
@@ -180,7 +178,6 @@ impl Host {
         rx.recv().ok()
     }
 
-    /// Shows a phone that paired over the network ([`Engine::pair`]).
     /// Shows the phone at the other end of this accessory link (a fake one).
     pub fn attach(
         &self,
@@ -188,10 +185,6 @@ impl Host {
         writer: Box<dyn squigl_core::accessory::LinkWriter>,
     ) {
         let _ = self.tx.send(Request::Attach(Box::new((reader, writer))));
-    }
-
-    pub fn pair(&self, session: squigl_core::WebrtcSource) {
-        let _ = self.tx.send(Request::Pair(Box::new(session)));
     }
 
     /// The colour the shown frame should have on screen at view pixel (`x`, `y`)
@@ -320,7 +313,6 @@ fn serve(mut engine: Engine, rx: Receiver<Request>) {
             Ok(Request::Reference(x, y, reply)) => {
                 let _ = reply.send(engine.displayed_pixel(FrameRef::Shown, x, y));
             }
-            Ok(Request::Pair(session)) => engine.pair(*session),
             Ok(Request::Attach(link)) => engine.attach(link.0, link.1),
             Ok(Request::Wake) | Err(RecvTimeoutError::Timeout) => {}
             Ok(Request::Stop(done)) => {

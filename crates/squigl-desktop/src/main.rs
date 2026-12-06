@@ -8,16 +8,13 @@
 
 mod dev_voice;
 mod host;
-mod pairing;
 mod transport;
 
 use clap::Parser;
 use host::{Host, LutReply};
-use pairing::Pairing;
-use squigl_core::{ConnectOptions, Facing};
 use squigl_engine::config::Config;
 use squigl_engine::engine::{Command, EngineDeps, EngineOptions, Event, Reply};
-use squigl_engine::stream::{Resolution, SourceSpec, StreamConfig};
+use squigl_engine::stream::{PhoneOptions, Resolution, SourceSpec, StreamConfig};
 use std::path::PathBuf;
 use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, State};
@@ -27,14 +24,6 @@ use transport::Endpoint;
 #[derive(Parser, Debug)]
 #[command(name = "squigl", version)]
 struct Args {
-    /// ADB serial of the phone (autodetected if only one is attached).
-    #[arg(long)]
-    serial: Option<String>,
-
-    /// Use the phone over Wi-Fi: `adb connect` to HOST[:PORT].
-    #[arg(long, value_name = "HOST[:PORT]", conflicts_with = "serial")]
-    connect: Option<String>,
-
     /// Also write every frame to this v4l2loopback device (e.g. /dev/video10), so the
     /// same stream is a webcam for other apps while the window is open.
     #[cfg(target_os = "linux")]
@@ -78,18 +67,6 @@ struct Args {
     /// header, drawn pixels and the engine's reference for them) to a WebDriver test.
     #[arg(long, hide = true)]
     dev_probe: bool,
-
-    /// Development aid: pair phones at these addresses (comma-separated), not
-    /// this machine's own (127.0.0.1 lets a browser on this machine pair). One
-    /// switch, not repeated: msedgedriver keeps only the last of a repeated one.
-    #[arg(long, hide = true, value_name = "IP,...", value_delimiter = ',')]
-    dev_pairing_bind: Vec<std::net::IpAddr>,
-
-    /// Development aid: pair a phone played by str0m (colour bars, with a camera
-    /// that has zoom and a torch) at start; `dev_phone_camera` says what it has
-    /// been asked to do.
-    #[arg(long, hide = true)]
-    dev_fake_phone: bool,
 
     /// Development aid: the phone on USB played by squigl-core's fake (colour bars;
     /// a back camera with zoom and a torch, and a front one with neither);
@@ -170,23 +147,6 @@ fn open_image(host: State<'_, Host>, request: tauri::ipc::Request<'_>) -> Result
     })
 }
 
-/// Opens pairing (the dialog is showing): each address and its QR code. Async, so
-/// a slow `tailscale cert` holds up no window thread.
-#[tauri::command]
-async fn pairing_start(
-    host: State<'_, Host>,
-    pairing: State<'_, Pairing>,
-    tailscale_https: bool,
-) -> Result<Vec<pairing::Offer>, String> {
-    pairing.start(&host, tailscale_https)
-}
-
-/// Closes pairing (the dialog is gone); a paired phone keeps streaming.
-#[tauri::command]
-fn pairing_stop(pairing: State<'_, Pairing>) {
-    pairing.stop();
-}
-
 /// The page's errors and warnings, into the app's log (the web inspector is not at
 /// hand in a release build).
 #[tauri::command]
@@ -229,35 +189,6 @@ fn dev_reference(host: State<'_, Host>, points: Vec<(usize, usize)>) -> Vec<Opti
         .collect()
 }
 
-/// The phone `--dev-fake-phone` paired, while it streams.
-#[derive(Default)]
-struct DevPhone(std::sync::Mutex<Option<squigl_pairing::testing::FakePhone>>);
-
-/// The fake phone's camera now (its zoom and torch), for a test.
-#[tauri::command]
-fn dev_phone_camera(phone: State<'_, DevPhone>) -> Option<squigl_core::RemoteCamera> {
-    phone.0.lock().unwrap().as_ref().map(|p| p.camera())
-}
-
-/// Pairs a fake phone straight into the engine (no pairing server: its offer is
-/// answered here).
-fn pair_fake_phone(host: &Host, decoder: squigl_core::decode::Backend) -> DevPhone {
-    let phone = squigl_pairing::testing::FakePhone::connect((640, 480), |offer| {
-        let local = std::net::Ipv4Addr::LOCALHOST.into();
-        let (session, answer) = squigl_core::WebrtcSource::accept_offer(offer, local, decoder)
-            .map_err(|e| e.to_string())?;
-        host.pair(session);
-        Ok(answer)
-    });
-    match phone {
-        Ok(phone) => DevPhone(std::sync::Mutex::new(Some(phone))),
-        Err(e) => {
-            log::error!("the fake phone did not pair: {e}");
-            DevPhone::default()
-        }
-    }
-}
-
 /// The phone `--dev-fake-usb` plugged in.
 #[derive(Default)]
 struct DevUsbPhone(std::sync::Mutex<Option<squigl_core::accessory::testing::FakePhone>>);
@@ -281,15 +212,6 @@ fn dev_usb_phone(phone: State<'_, DevUsbPhone>) -> Option<DevUsbState> {
             starts: p.starts().into_iter().map(|s| s.camera).collect(),
         }
     })
-}
-
-/// What "the phone" is for this run: the one on USB, or the ADB one when the
-/// command line named it (`--serial`, `--connect`).
-struct PhoneSource(SourceSpec);
-
-#[tauri::command]
-fn phone_source(source: State<'_, PhoneSource>) -> SourceSpec {
-    source.0.clone()
 }
 
 /// Where Save puts pictures and readings: the pictures folder's `squigl`.
@@ -556,18 +478,11 @@ fn main() -> anyhow::Result<()> {
         probe: args.dev_probe,
         snapshot_path: args.dev_snapshot_path,
     };
-    // The phone is the one on USB (the accessory link); naming an ADB device on
-    // the command line still gets ADB, until that goes.
-    let phone = if args.serial.is_some() || args.connect.is_some() {
-        SourceSpec::Phone
-    } else {
-        SourceSpec::Usb
-    };
     let source = match (args.open, args.replay) {
         (Some(path), _) => SourceSpec::Image(path),
         (None, Some(path)) => SourceSpec::Replay(path),
         (None, None) if args.test_pattern => SourceSpec::TestPattern,
-        (None, None) => phone.clone(),
+        (None, None) => SourceSpec::Usb,
     };
     let (mut config, config_file) = match args.dev_config {
         Some(file) => (Config::default(), file),
@@ -592,13 +507,7 @@ fn main() -> anyhow::Result<()> {
     }
     let stream = StreamConfig {
         source,
-        options: ConnectOptions {
-            serial: args.serial,
-            tcp_address: args.connect,
-            facing: Facing::Back,
-            control: true,
-            ..ConnectOptions::default()
-        },
+        options: PhoneOptions::default(),
         // A magnifier wants the most pixels the decoder can take.
         resolution: Resolution::Max,
         #[cfg(target_os = "linux")]
@@ -606,14 +515,6 @@ fn main() -> anyhow::Result<()> {
         #[cfg(not(target_os = "linux"))]
         tee_device: None,
     };
-    let stream_decoder = stream.options.decoder;
-    let pairing = Pairing::new(
-        args.dev_pairing_bind,
-        stream.options.decoder,
-        config_file
-            .parent()
-            .map_or_else(squigl_engine::paths::config_dir, Into::into),
-    );
     // The magnifier needs no models yet; reading arrives in a later phase.
     let spoken = dev_voice::DevSpoken::default();
     let fake_voice = args.dev_fake_voice.then(|| spoken.clone());
@@ -626,11 +527,6 @@ fn main() -> anyhow::Result<()> {
             ..EngineOptions::default()
         },
     );
-    let dev_phone = if args.dev_fake_phone {
-        pair_fake_phone(&host, stream_decoder)
-    } else {
-        DevPhone::default()
-    };
     let dev_usb = DevUsbPhone::default();
     if args.dev_fake_usb {
         use squigl_core::accessory::testing::{FakePhone, FakePhoneOptions};
@@ -679,11 +575,8 @@ fn main() -> anyhow::Result<()> {
         })
         .manage(host)
         .manage(frames)
-        .manage(pairing)
         .manage(dev)
-        .manage(dev_phone)
         .manage(dev_usb)
-        .manage(PhoneSource(phone))
         .manage(spoken)
         .invoke_handler(tauri::generate_handler![
             dispatch,
@@ -691,8 +584,6 @@ fn main() -> anyhow::Result<()> {
             endpoint,
             lut,
             open_image,
-            pairing_start,
-            pairing_stop,
             page_log,
             save_dir,
             math_parts,
@@ -701,9 +592,7 @@ fn main() -> anyhow::Result<()> {
             dev_options,
             dev_save_snapshot,
             dev_reference,
-            dev_phone_camera,
             dev_usb_phone,
-            phone_source,
             dev_spoken
         ])
         .build(tauri::generate_context!())?;

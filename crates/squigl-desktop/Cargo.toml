@@ -40,7 +40,6 @@ tauri-build = { version = "2", features = [] }
 squigl-core = { path = "../squigl-core", features = ["testing"] }
 squigl-engine = { path = "../squigl-engine" }
 # `testing` for --dev-fake-phone (str0m and openh264, which core has anyway).
-squigl-pairing = { path = "../squigl-pairing", features = ["testing"] }
 squigl-models = { path = "../squigl-models", optional = true }
 squigl-speech = { path = "../squigl-speech", optional = true }
 anyhow.workspace = true

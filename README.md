@@ -3,8 +3,7 @@
 [![CI](https://github.com/sjvrensburg/squigl/actions/workflows/ci.yml/badge.svg)](https://github.com/sjvrensburg/squigl/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Use an Android phone as a document camera and magnifier, without the full `scrcpy`
-client:
+Use an Android phone as a document camera and magnifier, over a USB cable:
 
 - **`squigl`** -- the desktop app: the phone's picture magnified, in colours that suit
   your eyes, with a reading line; a box to read handwriting from, with a built-in model
@@ -15,44 +14,38 @@ client:
 - **`squigl-core`** (`crates/squigl-core`) -- the Rust library both are built on, and
   **`squigl-v4l2`** -- its Linux-only V4L2 output.
 
-The app runs on Linux, Windows and macOS; the CLI is Linux only (V4L2). Android 12+ on
-the phone.
+The app runs on Linux and Windows (it builds on macOS, where it has not been tried
+with a phone); the CLI is Linux only (V4L2). The phone needs
+Android 11 or newer and the **Squigl camera** app (`android/`).
 
 > **In transition.** `main` is being restructured (see `docs/roadmap.md`, spike S9):
-> the egui window of 0.10 is gone and the Tauri app is now `squigl`; the phone link is
-> moving from ADB and Wi-Fi pairing to USB accessory mode with a companion Android app;
-> installers come after that. Until then the last release, 0.10, is the one to install,
-> and what follows describes `main` built from source. The USB link works today (see
-> "The phone over USB" below) and is what `squigl` uses; ADB and pairing are still
-> there and go next.
+> the egui window of 0.10 is gone and the Tauri app is now `squigl`; the phone is
+> reached over USB accessory mode with a companion Android app, in place of ADB and
+> Wi-Fi pairing, which are gone; installers come next. Until then the last release,
+> 0.10, is the one to install, and what follows describes `main` built from source.
 
 ## How it works
 
-The risky part of this problem -- driving Android's Camera2 API and H.264-encoding
-the frames -- is not reimplemented. Instead, this crate embeds the real, upstream
-[`scrcpy-server.jar`](https://github.com/Genymobile/scrcpy) (Apache-2.0) at build
-time and pushes/runs it on the phone over ADB, exactly as `scrcpy` itself does. What
-this crate implements natively in Rust is:
+The phone goes into Android's accessory mode (Android Open Accessory) and its USB
+link is handed to squigl's own small app on it, which drives the camera (Camera2) and
+encodes H.264 (MediaCodec). No Developer options on Linux, no network, no certificate
+to accept. On the computer, in Rust:
 
-- the ADB plumbing to push and launch that server (via the system `adb` binary),
-- scrcpy's client-side video-socket wire protocol (`crates/squigl-core/src/protocol.rs`),
+- the USB side of the link (`nusb`) and the protocol the two speak
+  (`crates/squigl-core/src/accessory`),
 - H.264 decoding via `openh264` (statically linked, no system FFmpeg) or,
   optionally, the system FFmpeg (`--features ffmpeg`, no frame-size ceiling),
 - I420 -> YUYV422 conversion, and
 - a V4L2 sink that writes frames into a `v4l2loopback` device.
 
-This is a from-scratch reimplementation of scrcpy's *camera -> V4L2* feature scoped
-down to just that (see `doc/camera.md` and `doc/v4l2.md` in the scrcpy repo for the
-equivalent `scrcpy --video-source=camera --v4l2-sink=...` invocation) -- no display
-mirroring, audio, or input control.
+Camera only: no display mirroring, audio or input control.
 
 ## Requirements
 
-- `adb` on `PATH` (`android-tools` / `platform-tools`), with the phone's USB
-  debugging authorized (accept the RSA key prompt that appears on the phone the first
-  time you connect).
-- Android 12+ on the phone (camera-as-video-source requires it).
-- `v4l2loopback` kernel module installed (`v4l2loopback-dkms` on most distros).
+- The Squigl camera app on the phone (Android 11+), and on the computer what "The
+  phone" below lists: a udev rule on Linux, USB debugging and a driver on Windows.
+- For `squigl-cli` only: the `v4l2loopback` kernel module (`v4l2loopback-dkms` on
+  most distros).
   If the target `/dev/videoN` is missing, `squigl-cli` creates it via `pkexec` (which
   prompts for your password each time). To avoid that permanently, create the device
   at boot instead:
@@ -66,11 +59,10 @@ mirroring, audio, or input control.
   `mesa-vulkan-drivers`, or your GPU vendor's package). Not required -- without them
   the models still work, just on the CPU (see Status/caveats).
 - For the app on Linux: WebKitGTK 4.1 (`libwebkit2gtk-4.1`), and for reading aloud
-  speech-dispatcher and ALSA. Windows uses WebView2 (part of Windows 11), macOS its own
-  web view.
+  speech-dispatcher and ALSA. Windows uses WebView2 (part of Windows 11).
 
 **On a machine you don't fully control** (a managed/corporate laptop), two things can
-block setup before you even reach the app, and are worth checking first:
+block the CLI's V4L2 device, and are worth checking first (the app needs neither):
 
 - **Secure Boot** rejects an unsigned, DKMS-built `v4l2loopback.ko` on most distros.
   The package's install hook usually offers to enroll a MOK (`mokutil --import ...`,
@@ -107,8 +99,8 @@ needs a Rust toolchain, `nasm` (OpenH264 assembly; without it decoding is slower
 development files of WebKitGTK 4.1, libsoup 3, librsvg, libxdo, speech-dispatcher and
 ALSA (`libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev
 libxdo-dev libspeechd-dev libasound2-dev` on Debian and Ubuntu); on Windows the Visual
-Studio 2026 C++ Build Tools. The first build downloads the pinned `scrcpy-server` jar
-and prebuilt ONNX Runtime binaries; `cargo build --release -p squigl-desktop
+Studio 2026 C++ Build Tools. The app's first build downloads prebuilt ONNX Runtime
+binaries; `cargo build --release -p squigl-desktop
 --no-default-features --features custom-protocol` builds the app without the built-in
 models and without reading aloud.
 `cargo run --release -p squigl-models --example fetch_models -- DIR` downloads the
@@ -118,50 +110,7 @@ files are public).
 
 ## Usage
 
-```
-./target/release/squigl-cli --list-sizes         # see what the phone offers
-./target/release/squigl-cli --facing back --resolution max --bitrate 30 --device /dev/video10
-```
-
-Then point any V4L2-consuming app (browser, `ffplay`, OBS, etc.) at `/dev/video10`.
-`squigl-cli` keeps running until Ctrl-C: if the phone disconnects, the server dies, or the
-stream stalls, it reconnects with backoff while keeping the V4L2 device open, so
-consumers don't lose the camera (`--no-reconnect` to exit instead).
-
-Options:
-
-- `--list-sizes` -- print each camera's supported capture sizes and exit, marking the
-  ones the current decoder can't handle.
-- `--facing front|back` -- which camera (default `back`).
-- `--resolution WxH|max` -- capture size; must be one of the sizes from `--list-sizes`
-  (and a multiple of 8 in both dimensions, see below). `max` picks the largest usable
-  one. Defaults to the phone's choice.
-- `--bitrate MBPS` -- H.264 bitrate in Mbit/s (default `30`). Higher is crisper for
-  reading text/documents.
-- `--fps N` -- cap the frame rate.
-- `--zoom RATIO` -- the phone's own camera zoom (optical/sensor, not a crop of the
-  stream), e.g. `2.5`; `--list-sizes` shows each camera's range. Android 11+.
-- `--torch` -- keep the flash on while streaming.
-- `--decoder openh264|ffmpeg` -- H.264 decoder (`ffmpeg` only with the feature; it's
-  then the default).
-- `--serial SERIAL` -- pick a device when more than one is attached.
-- `--no-reconnect` -- exit on the first failure instead of retrying.
-
-### Document-camera use / resolution ceiling
-
-The bundled `openh264` decoder is hard-limited to H.264 level 5.2 frame sizes
-(36864 macroblocks: 3840x2160 fits, and so does 2992x2992; 4000x3000 does not).
-Build with `--features ffmpeg` to decode with the system libavcodec instead, which has
-no such limit -- 4000x3000 (12 MP) at 25 fps has been verified that way.
-
-Sizes that aren't a multiple of 8 in both dimensions (e.g. 4000x2250) are listed by the
-phone but unusable: scrcpy rounds them for the encoder and the camera then refuses the
-rounded size. `--list-sizes` marks these; `--resolution max` skips them.
-
-### The phone over USB
-
-The new way to reach the phone needs no Developer options on Linux and no network: the
-phone goes into Android's accessory mode and talks to squigl's own app on it.
+### The phone
 
 1. Put the **Squigl camera** app on the phone. It is built from `android/`
    (`cd android && ./gradlew assembleDebug`, then
@@ -170,22 +119,57 @@ phone goes into Android's accessory mode and talks to squigl's own app on it.
 2. Linux: let your user open a phone in accessory mode, once:
    `sudo cp contrib/70-squigl.rules /etc/udev/rules.d/ && sudo udevadm control --reload`.
    (With USB debugging on, the phone is open to you already and this is not needed.)
-   Windows: USB debugging has to be on, and the accessory needs a WinUSB driver, which
-   the installer will carry; until then see `spikes/s9-aoa/windows`.
-3. Plug the phone in and start `squigl` (or `squigl-cli --usb`). The first time, the
-   phone asks whether to open Squigl camera for the accessory: tick **Always open** and
-   say yes, and allow the camera. After that it starts by itself, screen off included.
+   Windows: USB debugging has to be on (Windows gives the phone to its file-transfer
+   driver otherwise, and squigl cannot ask it to switch), and the accessory needs a
+   WinUSB driver, which the installer will carry; until then see
+   `spikes/s9-aoa/windows`.
+3. Plug the phone in and start `squigl` (or `squigl-cli`). The first time, the phone
+   asks whether to open Squigl camera for the accessory: tick **Always open** and say
+   yes, and allow the camera. After that it starts by itself, screen off included.
 
-```
-./target/release/squigl-cli --usb --list-sizes
-./target/release/squigl-cli --usb --resolution max --device /dev/video10
-./target/release/squigl-cli --usb --camera 1 --zoom 2 --torch
-./target/release/squigl-cli --usb-selftest          # checks the link, a PASS or FAIL line each
-```
-
-Over USB a size need not be a multiple of 8, zoom is any ratio in the camera's range,
-and **Stop** in the app is respected: nothing reconnects until you ask. It has been
+**Stop** in the app is respected: nothing reconnects until you ask. The link has been
 run on one phone so far (a Galaxy A30s on Android 13); reports from others are welcome.
+
+### The CLI (`squigl-cli`)
+
+```
+./target/release/squigl-cli --list-sizes         # see what the phone offers
+./target/release/squigl-cli --facing back --resolution max --bitrate 30 --device /dev/video10
+./target/release/squigl-cli --camera 1 --zoom 2 --torch
+./target/release/squigl-cli --usb-selftest       # checks the link, a PASS or FAIL line each
+```
+
+Then point any V4L2-consuming app (browser, `ffplay`, OBS, etc.) at `/dev/video10`.
+`squigl-cli` keeps running until Ctrl-C: if the phone is unplugged, its app goes, or
+the stream stalls, it reconnects with backoff while keeping the V4L2 device open, so
+consumers don't lose the camera (`--no-reconnect` to exit instead).
+
+Options:
+
+- `--list-sizes` -- print each camera's sizes and exit, marking the ones the current
+  decoder can't handle.
+- `--facing front|back` -- which camera (default `back`); `--camera ID` picks one by
+  the id `--list-sizes` shows, for a phone with several facing the same way.
+- `--resolution WxH|max` -- capture size, one of the sizes from `--list-sizes`. `max`
+  picks the largest the decoder takes. Defaults to 1080p or the nearest below.
+- `--bitrate MBPS` -- H.264 bitrate in Mbit/s (default `30`). Higher is crisper for
+  reading text/documents.
+- `--fps N` -- cap the frame rate.
+- `--zoom RATIO` -- the phone's own camera zoom (optical/sensor, not a crop of the
+  stream), e.g. `2.5`; `--list-sizes` shows each camera's range.
+- `--torch` -- keep the flash on while streaming.
+- `--decoder openh264|ffmpeg` -- H.264 decoder (`ffmpeg` only with the feature; it's
+  then the default).
+- `--no-reconnect` -- exit on the first failure instead of retrying.
+
+On Windows `squigl-cli` has `--list-sizes` and `--usb-selftest` only: there is no V4L2.
+
+### Document-camera use / resolution ceiling
+
+The bundled `openh264` decoder is hard-limited to H.264 level 5.2 frame sizes
+(36864 macroblocks: 3840x2160 fits, and so does 2992x2992; 4000x3000 does not).
+Build with `--features ffmpeg` to decode with the system libavcodec instead, which has
+no such limit.
 
 ### The app (`squigl`)
 
@@ -198,16 +182,15 @@ run on one phone so far (a Galaxy A30s on Android 13); reports from others are w
 ./target/release/squigl --replay desk.sqrec    # a recording (see below)
 ```
 
-`squigl` reaches the phone over USB as above; `--serial` or `--connect` still gets the
-ADB phone. With several cameras the toolbar has a **Camera** picker.
+With several cameras on the phone the toolbar has a **Camera** picker, and the choice
+is kept.
 
 When no phone can be reached the window says why in plain words -- no phone, the app
 not answering, the camera in use or not allowed, stopped on the phone -- with what to do about it, and
 offers to open an image instead. **Open image…**, pasting a picture, or dropping a
 file on the window (PNG, JPEG, TIFF or WebP; a phone photo is turned upright by its
 EXIF orientation) shows that instead of the phone; dropping a `.sqrec` plays it. **Use
-phone** goes back to the camera. **Pair phone** shows a QR code for a phone on the
-same network to stream from its browser, with no cable and no app (`docs/pairing.md`).
+phone** goes back to the camera.
 
 **Looking.** Freeze the picture (`Space`), rotate it (`R`, `Shift+R`), magnify (`+`,
 `-`, `0` for the whole picture; the arrows move), and change the colours (`M`): as the
@@ -280,31 +263,13 @@ looked for in `$SQUIGL_MODEL_DIR/<name>/`, then `models/<name>/` next to the exe
 (or into `$SQUIGL_MODEL_DIR`, when set) from a pinned Hugging Face revision, each file
 verified against a sha256 compiled into the app, with progress shown in the pane.
 
-`--connect` and `--serial` are as for `squigl-cli`; the app asks the phone for its
-largest usable size and reconnects with backoff like the CLI.
-
-### Wireless (TCP/IP ADB)
-
-Once, with the phone on USB and Wi-Fi:
-
-```
-squigl-cli --tcpip            # switches adbd to TCP mode, prints e.g. 192.168.1.53:5555
-```
-
-Then unplug and stream over Wi-Fi (the `adb connect` is re-issued on every reconnect,
-so a Wi-Fi hiccup is recovered like a cable wiggle):
-
-```
-squigl-cli --connect 192.168.1.53 --resolution 1920x1080
-```
-
-TCP mode persists until the phone reboots; `adb usb` switches back. 1080p at 30 Mbit/s
-streams fine over a decent Wi-Fi link; drop `--bitrate` if you see stalls.
+The app asks the phone for the largest size the decoder takes and reconnects with
+backoff like the CLI.
 
 ### Running as a service
 
 `contrib/systemd/squigl.service` is a systemd *user* unit that keeps the camera exposed
-whenever the phone is reachable (see the comments in the file for install steps). It
+whenever the phone is plugged in (see the comments in the file for install steps). It
 relies on the boot-time device from `contrib/install-system-config.sh` and on `squigl-cli`
 being installed (`cargo install --path crates/squigl-cli [--features ffmpeg]`).
 
@@ -315,7 +280,7 @@ being installed (`cargo install --path crates/squigl-cli [--features ffmpeg]`).
 ```
 
 Writes a synthetic cycling color-bar pattern instead of a real camera stream --
-exercises the loopback/format-negotiation/write path independently of ADB/hardware.
+exercises the loopback/format-negotiation/write path independently of the phone.
 
 ### Recording the phone and playing it back
 
@@ -331,14 +296,13 @@ and for testing on a machine with no phone.
 
 ## Troubleshooting
 
-- **`CAMERA_IN_USE`** (server fails immediately): the phone's own camera app is open
-  and holding the camera. Close it (`adb shell input keyevent KEYCODE_HOME` sends the
-  phone home) and retry.
-- **`adb devices` shows nothing, or `unauthorized`**: check the USB cable actually
-  carries data (some are charge-only), that USB debugging is on
-  (Settings -> About phone -> tap Build number 7x -> Developer options -> USB
-  debugging), and accept the RSA key prompt on the phone's screen -- it only appears
-  once per host and is easy to miss.
+- **The window says another app is using the camera**: the phone's own camera app (or
+  a video call) is holding it. Close it and press Try now.
+- **No phone found**: check the USB cable actually carries data (some are
+  charge-only) and unlock the phone. On Linux, `lsusb` should list it; if squigl may
+  not open it, the udev rule from "The phone" is missing.
+- **The phone is found and its app does not answer**: Android is asking whether to
+  open Squigl camera (unlock the phone and look), or the app is not installed.
 - **`/dev/videoN` never appears** even after `install-system-config.sh` and a reboot:
   `v4l2loopback` likely failed to load. `journalctl -k | grep -i v4l2loopback` (or
   `dmesg`) usually shows why -- a Secure Boot signature rejection is the most common
@@ -353,20 +317,16 @@ and for testing on a machine with no phone.
 
 ## Status / caveats
 
-- Verified end-to-end against a real device (Samsung SM-A307FN running Android 13
-  via crDroid) at 1920x1080, 2992x2992 (openh264) and 4000x3000 (ffmpeg), including
-  the app, live zoom/torch, and the built-in models on a Radeon 8060S (RADV) via WebGPU.
+- Verified end-to-end against one real device (Samsung SM-A307FN on Android 13) at
+  1920x1080 and 4000x2250, both cameras, with zoom and torch, on Linux and on
+  Windows 11 (in a virtual machine, with a self-signed driver package); and the
+  built-in models on a Radeon 8060S (RADV) via WebGPU.
 - The app's built-in models run on WebGPU (Vulkan on Linux), an execution provider ONNX
   Runtime still calls experimental; they fall back to the CPU if the provider cannot be
   set up, and if the GPU is lost mid-inference (a driver reset, `VK_ERROR_DEVICE_LOST`
   -- a whole page at too large an image budget provokes one) the read fails with a
   message and both models reload on the CPU for the rest of the session; a restart gets
   the GPU back. Images are capped at 2048 image tokens by default for that reason.
-- **Protocol pinning**: `crates/squigl-core/src/protocol.rs` implements scrcpy's undocumented
-  video-socket wire format, reverse-engineered against the pinned server version in
-  `build.rs` (`SCRCPY_VERSION`). Re-verify this module if you bump `SCRCPY_VERSION`.
-- Wi-Fi works via TCP/IP ADB (`--tcpip` / `--connect`); the initial switch to TCP
-  mode still needs the USB cable once per phone boot.
 - No audio, display mirroring, or input control -- camera-to-V4L2 only.
 - Decode ceiling is openh264's unless built with `--features ffmpeg`; see
   "resolution ceiling" above.
@@ -374,7 +334,7 @@ and for testing on a machine with no phone.
 ## License
 
 Apache-2.0 (see `LICENSE`). `NOTICE` lists the third-party components this project
-embeds, downloads or links -- notably the upstream `scrcpy-server` (Apache-2.0),
+embeds, downloads or links -- notably
 OpenH264 built from source (BSD-2-Clause; Cisco's H.264 royalty coverage applies only to
 Cisco's own binaries), ONNX Runtime and Dawn (MIT / BSD-3-Clause), the GLM-OCR model
 (MIT), the PP-DocLayoutV3 model and the post-processing ported from PaddleX (Apache-2.0),

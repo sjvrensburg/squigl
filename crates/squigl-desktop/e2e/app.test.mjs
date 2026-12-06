@@ -9,7 +9,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
-import https from "node:https";
 import { join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { ELEMENT, KEY, SCRATCH, Session, sleep, startDriver, until } from "./driver.mjs";
@@ -36,25 +35,6 @@ async function canvas(s) {
   return s.find("canvas");
 }
 
-/**
- * GETs `url` over HTTPS on a connection of its own (a kept-alive one would outlive
- * the server), taking any certificate: the pairing server's is self-signed.
- */
-function get(url) {
-  return new Promise((ok, fail) => {
-    https
-      .get(url, { rejectUnauthorized: false, agent: false, timeout: 5000 }, (r) => {
-        let body = "";
-        r.on("data", (chunk) => (body += chunk));
-        r.on("end", () => ok({ status: r.statusCode, body }));
-      })
-      .on("timeout", function () {
-        this.destroy(new Error(`no answer from ${url}`));
-      })
-      .on("error", fail);
-  });
-}
-
 describe("the magnifier on a recording", () => {
   let s;
   before(async () => {
@@ -65,12 +45,7 @@ describe("the magnifier on a recording", () => {
         .concat([recording, "640x480", "2"]),
       { cwd: ROOT, stdio: "inherit" },
     );
-    // Two addresses to pair at, as a LAN and an overlay would give (all of 127/8
-    // is loopback on Linux and Windows).
-    s = await Session.start([
-      "--replay", recording, "--dev-probe",
-      "--dev-pairing-bind", "127.0.0.1,127.0.0.2",
-    ]);
+    s = await Session.start(["--replay", recording, "--dev-probe"]);
     await until(() => s.probe("drawn"), "the first frame", 30000);
   });
   after(() => s?.quit());
@@ -152,46 +127,6 @@ describe("the magnifier on a recording", () => {
     await until(async () => (await s.findAll("dialog[open]")).length === 1, "the dialog");
     await s.press(KEY.Escape);
     await until(async () => (await s.findAll("dialog[open]")).length === 0, "the dialog closed");
-  });
-
-  test("Pair phone shows a code and an address serving the phone's page while open", async () => {
-    const button = await s.execute(
-      `return [...document.querySelectorAll("header button")].find((b) => b.textContent.includes("Pair phone"));`,
-    );
-    // From the keyboard: WebKitWebDriver's click misses a button on the toolbar's
-    // second row.
-    await s.execute(`arguments[0].focus();`, button);
-    await s.press("\uE007"); // Enter
-    const code = await until(async () => (await s.findAll("dialog[open] code"))[0], "the address");
-    const url = await s.text(code);
-    assert.match(url, /^https:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f]{32}$/);
-    assert.equal((await s.findAll("dialog[open] .qr svg")).length, 1);
-    const page = await get(url);
-    assert.equal(page.status, 200);
-    assert.match(page.body, /getUserMedia/);
-    assert.equal((await get(url.replace(/t=.*/, "t=0"))).status, 403);
-    // The other address: its own code and listener, the same token.
-    // Chosen from the keyboard, as the radio group goes.
-    const radios = await s.findAll("dialog[open] input[type=radio]");
-    assert.equal(radios.length, 2);
-    await s.execute(`arguments[0].focus();`, { [ELEMENT]: radios[0] });
-    await s.press(KEY.ArrowRight);
-    const other = await until(async () => {
-      const shown = await s.text(await s.find("dialog[open] code"));
-      return shown !== url && shown;
-    }, "the second address");
-    assert.match(other, /^https:\/\/127\.0\.0\.2:\d+\/\?t=/);
-    assert.equal(other.split("?t=")[1], url.split("?t=")[1]);
-    assert.equal((await get(other)).status, 200);
-    await s.press(KEY.Escape);
-    await until(async () => (await s.findAll("dialog[open]")).length === 0, "the dialog closed");
-    for (const address of [url, other]) {
-      await until(
-        () => get(address).then(() => false, () => true),
-        `the pairing server at ${address} to stop`,
-      );
-    }
-    assert.equal(await status(s), "Live", "the recording still shows");
   });
 
   test("Tab reaches every toolbar control, and Enter works one", async () => {
@@ -398,53 +333,6 @@ describe("each UI theme", () => {
       assert.ok(ratios.focus >= 3, `focus ring ${ratios.focus.toFixed(1)}:1`);
     });
   }
-});
-
-describe("a paired phone's camera", () => {
-  let s;
-  // What the fake phone (--dev-fake-phone: str0m playing the phone's browser) has
-  // been asked to do.
-  const phone = () => s.execute(`return window.__TAURI_INTERNALS__.invoke("dev_phone_camera");`);
-  const torchButton = () =>
-    s.execute(
-      `return [...document.querySelectorAll("header button")].find((b) => b.textContent.includes("Torch")) ?? null;`,
-    );
-  before(async () => {
-    s = await Session.start(["--test-pattern", "--dev-fake-phone"]);
-  });
-  after(() => s?.quit());
-
-  test("shows the zoom and torch the phone reports, and both reach it", async () => {
-    const torch = await until(torchButton, "the torch button", 30000);
-    assert.equal(await status(s), "Live");
-    assert.equal(await s.attribute(torch[ELEMENT], "aria-pressed"), "false");
-    // From the keyboard: WebKitWebDriver's click does not reach this button.
-    await s.execute(`arguments[0].focus();`, torch);
-    await s.press("\uE007"); // Enter
-    await until(async () => (await phone())?.torch === true, "the torch on at the phone");
-    // The page hears of it with the next stream update (4 a second).
-    await until(
-      async () => (await s.attribute(torch[ELEMENT], "aria-pressed")) === "true",
-      "the button pressed",
-    );
-
-    // The slider, from the keyboard: End is the camera's longest zoom.
-    const zoomLabel = () =>
-      s.execute(
-        `return [...document.querySelectorAll("header label")].find((l) => l.textContent.includes("Camera zoom")) ?? null;`,
-      );
-    const label = (await zoomLabel())[ELEMENT];
-    await s.execute(`arguments[0].querySelector("input").focus();`, { [ELEMENT]: label });
-    await s.press(KEY.End);
-    await until(async () => (await phone())?.zoom === 8, "the phone at 8x");
-    await until(async () => (await s.text(label)).includes("8.0×"), "8.0× shown");
-
-    // The shortcuts: [ zooms out, t turns the torch off.
-    await s.type(await canvas(s), "[");
-    await until(async () => (await phone())?.zoom < 8, "the phone zoomed out");
-    await s.type(await canvas(s), "t");
-    await until(async () => (await phone())?.torch === false, "the torch off at the phone");
-  });
 });
 
 describe("the phone on USB", () => {

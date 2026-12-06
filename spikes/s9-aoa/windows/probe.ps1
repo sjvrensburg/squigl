@@ -5,6 +5,8 @@
 #   probe.ps1 -ListOnly       only say what is there (changes nothing)
 #   probe.ps1 -NoDriver       stop before installing anything
 #   probe.ps1 -Remove         take the spike's driver and certificate out again
+#   probe.ps1 -SelfTest EXE   install the driver, then run `EXE --usb-selftest`
+#                             (squigl-cli.exe, as CI builds it) and log what it says
 #
 # Written for Windows PowerShell 5.1, as the QEMU guest agent runs it (SYSTEM, no
 # desktop): nothing here asks a question.
@@ -12,6 +14,7 @@ param(
     [string]$Exe = (Join-Path $PSScriptRoot 's9-aoa-host.exe'),
     [string]$Log = (Join-Path $PSScriptRoot 's9-probe.log'),
     [string[]]$Vendors = @('04E8', '18D1'),
+    [string]$SelfTest = '',
     [switch]$ListOnly,
     [switch]$NoDriver,
     [switch]$Remove
@@ -182,6 +185,28 @@ $os = Get-CimInstance Win32_OperatingSystem
 Say "$($os.Caption) build $($os.BuildNumber), PowerShell $($PSVersionTable.PSVersion), as $(whoami)"
 try { Say "Secure Boot: $(Confirm-SecureBootUEFI)" } catch { Say "Secure Boot: $_" }
 Say "exe: $Exe ($(if (Test-Path $Exe) { (Get-Item $Exe).Length } else { 'MISSING' }) bytes)"
+
+if ($SelfTest) {
+    Say "self-test exe: $SelfTest ($(if (Test-Path $SelfTest) { (Get-Item $SelfTest).Length } else { 'MISSING' }) bytes)"
+    Devices 'Devices before the self-test'
+    # The driver first: the accessory then has it the moment it appears.
+    $installed = Install-Driver
+    Say "driver installed: $installed"
+    Section 'The cameras (the switch to accessory mode happens here)'
+    $env:RUST_LOG = 'debug'
+    $listed = Run $SelfTest @('--list-sizes')
+    Devices 'Devices after the switch'
+    Section 'The self-test'
+    $own = Join-Path $PSScriptRoot 'selftest.log'
+    Remove-Item $own -ErrorAction SilentlyContinue
+    $code = Run $SelfTest @('--usb-selftest', '--selftest-log', $own)
+    Section 'Verdict'
+    Say "LIST: exit code $listed"
+    Say "SELFTEST: exit code $code"
+    if (Test-Path $own) { Get-Content $own | Where-Object { $_ -match '^(PASS|FAIL)' } | ForEach-Object { Say $_ } }
+    Say 'DONE'
+    exit $code
+}
 
 Devices 'Devices before the switch'
 Section 'What nusb sees'

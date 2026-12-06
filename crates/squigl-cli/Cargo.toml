@@ -12,12 +12,14 @@ path = "src/main.rs"
 
 [dependencies]
 squigl-core = { path = "../squigl-core" }
-squigl-v4l2 = { path = "../squigl-v4l2" }
-squigl-pairing = { path = "../squigl-pairing" }
 anyhow.workspace = true
 clap.workspace = true
 log.workspace = true
 env_logger.workspace = true
+
+# The V4L2 device and the loop that feeds it are Linux's.
+[target.'cfg(target_os = "linux")'.dependencies]
+squigl-v4l2 = { path = "../squigl-v4l2" }
 ctrlc.workspace = true
 
 [features]

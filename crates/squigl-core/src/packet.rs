@@ -16,3 +16,16 @@ pub struct FramePacket {
     pub pts_us: u64,
     pub data: Vec<u8>,
 }
+
+/// Which way a camera looks, for asking for one without knowing its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Facing {
+    Front,
+    Back,
+}
+
+/// How long a stream may go without a single byte before the session is declared
+/// dead. A camera produces frames continuously, so silence means the phone, the
+/// cable or the app went away.
+pub const STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);

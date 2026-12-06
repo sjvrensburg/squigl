@@ -5,7 +5,7 @@ use squigl_core::convert::i420_to_yuyv;
 use squigl_core::decode::YuvFrame;
 use squigl_core::sink::FrameSink;
 use squigl_core::{Error, Result};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use v4l::buffer::Type;
 use v4l::device::Device;
 use v4l::format::{Format, FourCC};
@@ -18,7 +18,7 @@ fn sink_error(msg: String) -> Error {
 }
 
 /// A [`FrameSink`] writing to a V4L2 output device at a fixed size; give it frames at
-/// [`squigl_core::CameraSession::meta`]'s size.
+/// the size the source announced.
 pub struct V4l2Sink {
     device: Device,
     stream: Option<MmapStream<'static>>,
@@ -110,78 +110,5 @@ impl FrameSink for V4l2Sink {
         let result = self.write_frame(&yuyv);
         self.yuyv = yuyv;
         result
-    }
-}
-
-/// A [`V4l2Sink`] opened at the size of the first frame it is given, for a source
-/// that doesn't announce its size up front: unlike [`squigl_core::CameraSession`],
-/// a [`squigl_core::WebrtcSource`] has no "session meta" (the browser's
-/// `getUserMedia` resolution isn't announced any other way).
-pub struct LazyV4l2Sink {
-    path: PathBuf,
-    sink: Option<V4l2Sink>,
-}
-
-impl LazyV4l2Sink {
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            sink: None,
-        }
-    }
-}
-
-impl FrameSink for LazyV4l2Sink {
-    fn frame(&mut self, frame: &YuvFrame) -> Result<()> {
-        // The browser may change size mid-stream (the phone turns, or its encoder
-        // renegotiates): follow it by reopening, as the engine's tee does, rather
-        // than ending the session on the size mismatch.
-        if self
-            .sink
-            .as_ref()
-            .is_some_and(|s| s.size() != (frame.width as u32, frame.height as u32))
-        {
-            self.sink = None;
-        }
-        let sink = match &mut self.sink {
-            Some(sink) => sink,
-            None => self.sink.insert(V4l2Sink::open(
-                &self.path,
-                frame.width as u32,
-                frame.height as u32,
-            )?),
-        };
-        sink.frame(frame)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn frame(width: usize, height: usize) -> YuvFrame {
-        YuvFrame {
-            width,
-            height,
-            y: vec![128; width * height],
-            u: vec![128; width * height / 4],
-            v: vec![128; width * height / 4],
-        }
-    }
-
-    /// A paired phone's stream can change size mid-session (the phone turns, or
-    /// its browser renegotiates); the lazy sink must follow, not end the session
-    /// with "frame is AxB, sink was opened at CxD". Needs a v4l2loopback device;
-    /// skipped where there is none (CI has no /dev/video10 unless one is set up).
-    #[test]
-    fn lazy_sink_follows_a_mid_stream_size_change() {
-        let path = Path::new("/dev/video10");
-        if !path.exists() {
-            return;
-        }
-        let mut sink = LazyV4l2Sink::new(path);
-        sink.frame(&frame(320, 240)).unwrap();
-        sink.frame(&frame(176, 320)).unwrap();
-        sink.frame(&frame(320, 240)).unwrap();
     }
 }

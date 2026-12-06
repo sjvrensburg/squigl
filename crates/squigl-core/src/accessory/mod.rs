@@ -1,13 +1,13 @@
 //! The phone over USB as an Android Open Accessory, talking to squigl's own app on
-//! it: no ADB, no network (roadmap spike S9). [`wire`] is what the two say to each
+//! it (roadmap spike S9). [`wire`] is what the two say to each
 //! other; an [`AccessorySession`] is the host's half of the conversation over any
 //! [`LinkReader`]/[`LinkWriter`] pair -- the USB endpoints, or, for tests, the
 //! in-memory ones `testing::FakePhone` answers (the `testing` feature).
 //!
 //! A session goes: tell the app to start over and take its [`wire::Hello`]
 //! ([`AccessorySession::open`]), which lists the cameras; [`start`](AccessorySession::start) one; then
-//! [`run`](AccessorySession::run), which blocks decoding as
-//! [`crate::CameraSession::run`] does. Zoom and torch are absolute and reported
+//! [`run`](AccessorySession::run), which blocks decoding into a
+//! [`crate::sink::FrameSink`]. Zoom and torch are absolute and reported
 //! back, through an [`AccessoryControl`] usable from any thread meanwhile.
 
 pub mod usb;
@@ -19,8 +19,8 @@ pub mod testing;
 use crate::decode::{Backend, Decoder};
 use crate::error::{Error, Result};
 use crate::packet::CodecMeta;
+use crate::packet::STALL_TIMEOUT;
 use crate::replay::Recorder;
-use crate::session::STALL_TIMEOUT;
 use crate::sink::FrameSink;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -363,7 +363,7 @@ impl AccessorySession {
         let mut decoder = Decoder::with_backend(self.backend)?;
         log::debug!("decoding with {}", decoder.backend().name());
 
-        // As for the ADB session: one bad packet must not end an hours-long
+        // One bad packet must not end an hours-long
         // session, but a stream that never decodes must surface.
         const MAX_CONSECUTIVE_DECODE_ERRORS: u32 = 300;
         let mut consecutive_errors = 0u32;

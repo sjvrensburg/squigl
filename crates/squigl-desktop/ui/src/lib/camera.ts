@@ -23,9 +23,7 @@ export function cameraLabels(cameras: CameraChoice[]): { id: string; label: stri
 /** The zoom range a slider offers, if the camera has one worth a slider. */
 export function zoomBounds(stream: StreamSlice | null): [number, number] | null {
   if (!stream?.capabilities.zoom || !stream.zoom_range) return null;
-  let [lo, hi] = stream.zoom_range;
-  // The ADB phone's zoom steps up from 1x.
-  if (stream.source.kind === "phone") lo = Math.max(lo, 1);
+  const [lo, hi] = stream.zoom_range;
   return hi > lo ? [lo, hi] : null;
 }
 

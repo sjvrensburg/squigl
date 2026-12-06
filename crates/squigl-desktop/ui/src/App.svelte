@@ -35,7 +35,6 @@
   import Connection from "./Connection.svelte";
   import Overlay from "./Overlay.svelte";
   import Reading from "./Reading.svelte";
-  import Pair from "./Pair.svelte";
   import Settings from "./Settings.svelte";
   // Lucide's outline icons, drawn in currentColor so they follow the theme.
   import BookOpenText from "@lucide/svelte/icons/book-open-text";
@@ -47,7 +46,6 @@
   import Palette from "@lucide/svelte/icons/palette";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
-  import QrCode from "@lucide/svelte/icons/qr-code";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import Save from "@lucide/svelte/icons/save";
@@ -94,10 +92,8 @@
   let notice = $state("");
   let failure = $state<string | null>(null);
   let settingsOpen = $state(false);
-  let pairOpen = $state(false);
-  // What "the phone" is for this run (the one on USB, unless the command line
-  // named an ADB device): what Use phone goes back to.
-  let phoneSource = $state<SourceSpec>({ kind: "usb" });
+  // What Use phone goes back to.
+  const phoneSource: SourceSpec = { kind: "usb" };
   let dropping = $state(false);
 
   let renderer: FrameRenderer | null = null;
@@ -129,12 +125,8 @@
     switch (s.state) {
       case "connecting":
         switch (stream?.source.kind) {
-          case "phone":
-            return "Connecting to the phone…";
           case "usb":
             return "Looking for the phone…";
-          case "network":
-            return "Waiting for the paired phone…";
           default:
             return "Opening…";
         }
@@ -542,7 +534,7 @@
     // Keys belong to a focused control or an open dialog; the shortcuts are for
     // the picture.
     const target = e.target as HTMLElement;
-    if (settingsOpen || pairOpen) return;
+    if (settingsOpen) return;
     // Escape means nothing to a button, so it still leaves a mode from one.
     const control = target.closest("input, select, textarea, button, dialog");
     if (control && !(e.key === "Escape" && control.tagName === "BUTTON")) return;
@@ -648,9 +640,6 @@
   }
 
   onMount(() => {
-    invoke<SourceSpec>("phone_source")
-      .then((source) => (phoneSource = source))
-      .catch(() => {});
     const resize = () => {
       canvas.width = Math.round(canvas.clientWidth * window.devicePixelRatio);
       canvas.height = Math.round(canvas.clientHeight * window.devicePixelRatio);
@@ -811,9 +800,6 @@
       <Save class="icon" /><span class="long">Save picture</span>
       <kbd>{shortcut("save-picture")}</kbd>
     </button>
-    <button onclick={() => (pairOpen = true)}>
-      <QrCode class="icon" /><span class="long">Pair phone</span>
-    </button>
     <button onclick={() => (settingsOpen = true)}>
       <SettingsIcon class="icon" /><span class="long">Settings</span>
       <kbd>{shortcut("settings")}</kbd>
@@ -887,7 +873,6 @@
 {#if config}
   <Settings {config} {speech} {voices} bind:open={settingsOpen} onnotice={say} />
 {/if}
-<Pair bind:open={pairOpen} {stream} tailscaleHttps={config?.desktop.tailscale_https ?? false} />
 
 <style>
   /* Themes: every colour comes from these. */

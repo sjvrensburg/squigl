@@ -11,7 +11,7 @@
 
 use openh264::encoder::Encoder;
 use openh264::formats::YUVBuffer;
-use squigl_core::protocol::{CodecMeta, FramePacket};
+use squigl_core::packet::{CodecMeta, FramePacket};
 use squigl_core::replay::Recorder;
 use squigl_core::test_pattern::TestPattern;
 use std::fs::File;

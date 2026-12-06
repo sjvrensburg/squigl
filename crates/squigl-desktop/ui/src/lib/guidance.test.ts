@@ -20,10 +20,4 @@ describe("guidance", () => {
     expect(guidance("usb-access", "windows").steps[0]).toContain("installer");
     expect(guidance("app-silent", "linux").steps[0]).toContain("Always open");
   });
-
-  it("tells each platform where adb comes from", () => {
-    expect(guidance("adb-missing", "linux").steps[0]).toContain("android-tools");
-    expect(guidance("adb-missing", "windows").steps[0]).toContain("Platform-Tools");
-    expect(guidance("adb-missing", "windows").steps[1]).toContain("SQUIGL_ADB");
-  });
 });
