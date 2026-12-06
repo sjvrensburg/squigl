@@ -223,7 +223,9 @@ jobs:
       - name: End-to-end tools (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb
+          # WebKitWebDriver: `webkitgtk-webdriver` from Ubuntu 26.04 on, `webkit2gtk-driver` before.
+          sudo apt-get install -y --no-install-recommends webkitgtk-webdriver xvfb \
+            || sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb
           cargo install tauri-driver --locked
 
       - name: End-to-end tools (Windows)
