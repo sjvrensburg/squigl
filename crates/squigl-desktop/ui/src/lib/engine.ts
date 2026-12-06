@@ -10,7 +10,8 @@ export type SourceSpec =
   | { kind: "replay"; path: string }
   | { kind: "image"; path: string }
   | { kind: "test-pattern" }
-  | { kind: "network" };
+  | { kind: "network" }
+  | { kind: "usb" };
 
 export type DisplayMode =
   | "normal"
@@ -121,6 +122,8 @@ export interface Config {
   desktop: DesktopConfig;
   ui: UiConfig;
   speech: SpeechConfig;
+  /** The phone on USB: the camera last picked there, by id. */
+  phone: { camera: string | null };
   [section: string]: unknown;
 }
 
@@ -134,6 +137,12 @@ export type Problem =
   | "camera-in-use"
   | "android-too-old"
   | "file-missing"
+  | "usb-no-phone"
+  | "usb-switch"
+  | "usb-access"
+  | "app-silent"
+  | "stopped-on-phone"
+  | "camera-denied"
   | "other";
 
 export const PROBLEMS: Problem[] = [
@@ -145,6 +154,12 @@ export const PROBLEMS: Problem[] = [
   "camera-in-use",
   "android-too-old",
   "file-missing",
+  "usb-no-phone",
+  "usb-switch",
+  "usb-access",
+  "app-silent",
+  "stopped-on-phone",
+  "camera-denied",
   "other",
 ];
 
@@ -163,6 +178,15 @@ export interface StreamSlice {
   zoom_applied: number;
   zoom_range: [number, number] | null;
   torch: boolean;
+  /** The cameras of the phone on USB, and the id of the one in use. */
+  cameras: CameraChoice[];
+  camera: string | null;
+}
+
+/** One camera to pick from (squigl_engine::engine::CameraChoice). */
+export interface CameraChoice {
+  id: string;
+  lens: "back" | "front" | "external";
 }
 
 /** A rectangle in view pixels. */
@@ -264,6 +288,7 @@ export type Command =
   | { type: "set-rotation"; rotation: Rotation }
   | { type: "use-source"; source: SourceSpec }
   | { type: "set-facing"; facing: Facing }
+  | { type: "use-camera"; id: string }
   | { type: "set-zoom"; zoom: number }
   | { type: "step-zoom"; steps: number }
   | { type: "set-torch"; on: boolean }

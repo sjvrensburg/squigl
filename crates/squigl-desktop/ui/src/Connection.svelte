@@ -36,10 +36,12 @@
         <li>{step}</li>
       {/each}
     </ol>
-    {#if problem === "other"}
+    {#if problem === "other" || (problem === "usb-switch" && platform !== "windows")}
       <p class="detail">{reason}</p>
     {/if}
-    <p>Squigl keeps trying by itself.</p>
+    {#if problem !== "stopped-on-phone"}
+      <p>Squigl keeps trying by itself.</p>
+    {/if}
     <div class="actions">
       <button onclick={() => dispatch({ type: "reconnect" })}>Try now</button>
       <button onclick={onopen}>Open an image instead</button>

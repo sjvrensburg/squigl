@@ -511,6 +511,48 @@ found via the `$ORIGIN` rpath from `build.rs`. Without `local-model` the app bui
 without any of this. `XDG_CONFIG_HOME` (or `--dev-config FILE`) points it at a scratch
 settings file.
 
+### The accessory link (the phone over USB; replaces ADB and WebRTC, which go next)
+
+`crates/squigl-core/src/accessory/`: `wire.rs` is squigl's own protocol with its app
+(kind u8, length u32 LE, payload; video binary, the rest JSON; the table is in its
+module doc) -- `android/`'s `Wire.kt` is the other half and both are tested against
+`crates/squigl-core/testdata/accessory/messages.txt` (`SQUIGL_BLESS=1` rewrites it;
+change both sides together). A session begins with a reset (0x06: 16 bytes the app
+echoes before its hello), since a link outlives a squigl: the app may be mid-message.
+`usb.rs` is AOA on `nusb`: requests 51/52/53 to the phone in its everyday mode (through
+the device on Linux; on Windows only through an interface WinUSB holds, which is the
+ADB one, so USB debugging must be on there), the phone back as `18d1:2d00`/`2d01`,
+interface 0's bulk pair as `LinkReader`/`LinkWriter`. A write that ends on a full
+packet is followed by an empty one; a write nobody takes is cancelled after 1 s.
+`AccessorySession::connect_usb` is the entry point: a phone already an accessory gets
+2.5 s to answer, else `usb::reset_accessory` (a USB reset: Android starts the app only
+when an accessory *appears*, a second handshake does nothing) and the switch again;
+Windows cannot reset, hence `Error::AppNotAnswering`. `testing::FakePhone` (feature
+`testing`) is the app over channels, with a second camera on request.
+`android/` (Kotlin, platform APIs only, AGP 9, minSdk 30): `MainActivity` is started by
+the accessory filter (`IDENTITY` in `usb.rs` must match `accessory_filter.xml`), gets
+the camera allowed and starts `LinkService`, a camera foreground service: a read
+thread, one worker thread for camera/encoder/answers (`CameraStream`: Camera2 into a
+MediaCodec surface encoder, no B-frames, parameter sets with each key frame), and
+`Sender`, the only writer -- a write blocks while the computer takes nothing, so video
+is dropped to the next key frame past 8 MB queued and the camera is given back after
+5 s of that. Sizes are the camera's, not filtered by the encoder's claims (the A30s
+claims 1080p and encodes 4000x2250). `(cd android && ./gradlew testDebugUnitTest
+lintDebug assembleDebug)`; CI's `android` job does the same.
+Engine: `SourceSpec::Usb` (`stream.rs`, `run_accessory`), camera by id
+(`Shared::use_camera`, `Command::UseCamera`, the slice's `cameras`/`camera`; the pick
+is kept in `[phone].camera`) or
+facing, zoom absolute, `Problem::{UsbNoPhone, UsbSwitch, UsbAccess, AppSilent,
+StoppedOnPhone, CameraDenied}`; `StoppedOnPhone` is held until a restart or the cable
+goes. `Shared::attach` (and the desktop's `--dev-fake-usb`, `dev_usb_phone`) puts a
+link in the USB one's place; from then the worker touches no real USB. A new source
+and its restart flag are set under the config lock, which the worker's loop takes to
+clear the flag: do not split them. The desktop's phone is `Usb` unless `--serial` or
+`--connect` names an ADB one (`phone_source`). CLI: `--usb`, `--camera`,
+`--usb-selftest [--attended] [--selftest-log FILE]` (the latter also off Linux).
+`contrib/70-squigl.rules` is the udev rule. Testing against the phone:
+`cargo run --release -p squigl-core --example accessory_probe -- max 6`.
+
 ### Non-obvious protocol details (hard-won, don't regress)
 
 These are load-bearing and were each the cause of a real failure during bring-up:

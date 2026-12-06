@@ -1,0 +1,10 @@
+# Lets the person at this computer open a phone in Android's accessory mode, which
+# is how squigl reaches its camera over USB. A phone that squigl has switched comes
+# back as Google's 18d1:2d00 (2d01 with USB debugging on; 2d02-2d05 add audio), and
+# without this rule only root may open it.
+#
+# Squigl's packages install this. By hand:
+#   sudo cp 70-squigl.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload
+# then unplug the phone and plug it in again.
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d0[0-5]", TAG+="uaccess"

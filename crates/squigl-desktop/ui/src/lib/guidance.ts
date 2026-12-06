@@ -80,6 +80,74 @@ export function guidance(problem: Problem, platform: Platform): Guidance {
         title: "The file could not be opened",
         steps: ["Check that it is still there, then open it again, or use the phone."],
       };
+    case "usb-no-phone":
+      return {
+        title: "No phone found",
+        steps: [
+          "Connect the phone to this computer with a USB cable that carries data (some only charge).",
+          "Unlock the phone.",
+          "Still nothing? Swipe down from the top of the phone's screen, tap the USB notice, and choose File transfer.",
+        ],
+      };
+    case "usb-switch":
+      return platform === "windows"
+        ? {
+            title: "Windows will not let Squigl reach the phone yet",
+            steps: [
+              "On Windows, the phone has to have USB debugging turned on for Squigl to reach it.",
+              ...ENABLE_DEBUGGING,
+              "When the phone asks whether to allow USB debugging, tap Allow.",
+            ],
+          }
+        : {
+            title: "The phone did not answer",
+            steps: [
+              "Unlock the phone.",
+              "Unplug the cable and plug it in again.",
+              "If it still does not answer, this phone may not support being used this way: here is what went wrong:",
+            ],
+          };
+    case "usb-access":
+      return platform === "windows"
+        ? {
+            title: "This computer is missing a driver for the phone",
+            steps: [
+              "Run Squigl's installer again: it installs the driver that lets Squigl talk to the phone.",
+              "Then unplug the cable and plug it in again.",
+            ],
+          }
+        : {
+            title: "This computer does not let Squigl use the phone yet",
+            steps: [
+              "Squigl's package sets this up. If you unpacked Squigl from an archive, copy its file contrib/70-squigl.rules into /etc/udev/rules.d (this needs an administrator).",
+              "Then unplug the cable and plug it in again.",
+            ],
+          };
+    case "app-silent":
+      return {
+        title: "Look at your phone",
+        steps: [
+          "Unlock the phone. If it asks whether to open Squigl camera, tick “Always open” and tap OK.",
+          "If it offers a web address instead, the Squigl camera app is not on the phone yet: install it from there.",
+          platform === "windows"
+            ? "If you closed the app, open Squigl camera on the phone again, then press Try now."
+            : "If nothing is asked, unplug the cable and plug it in again.",
+        ],
+      };
+    case "stopped-on-phone":
+      return {
+        title: "The camera was stopped on the phone",
+        steps: ["Press Try now when you want it back."],
+      };
+    case "camera-denied":
+      return {
+        title: "The Squigl camera app is not allowed to use the camera",
+        steps: [
+          "Open Squigl camera on the phone and tap Allow the camera.",
+          "If it says the camera is not allowed, tap Open Settings there, then Permissions, then Camera, and allow it.",
+          "Then press Try now.",
+        ],
+      };
     case "other":
       return {
         title: "The picture stopped",

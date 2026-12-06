@@ -140,6 +140,18 @@ jobs:
       - name: Test
         run: cargo test
 
+      # `squigl-cli --usb-selftest` for a Windows machine with a phone on it (no
+      # runner has one): the hardware checklist's Windows half is run with this.
+      - name: Build the CLI (Windows)
+        if: runner.os == 'Windows'
+        run: cargo build --release -p squigl-cli
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: squigl-cli-windows
+          path: target/release/squigl-cli.exe
+          if-no-files-found: error
+
   # The app (`squigl`, crates/squigl-desktop): its web UI checked, tested and built
   # (Tauri embeds the build), then the crate itself. Not in the jobs above: it is
   # not a default member.
@@ -280,6 +292,29 @@ jobs:
       - name: List the release directory
         if: always() && runner.os != 'macOS'
         run: ls -la target/release/
+
+  # The phone's app (android/): its JVM tests (the wire protocol against the same
+  # recorded messages squigl-core's tests hold), Android lint, and a debug APK.
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test, lint and build
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: squigl-camera-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
 
   # GLM-OCR against the recorded readings, on the CPU (the runners have no GPU), on
   # every OS: on demand only, since it downloads the models (~790 MB, cached).

@@ -110,6 +110,11 @@ pub enum Command {
     SetFacing {
         facing: Facing,
     },
+    /// The camera of the phone on USB with this id (one of
+    /// [`StreamSlice::cameras`]).
+    UseCamera {
+        id: String,
+    },
     /// The phone's own zoom (see [`crate::stream::Shared::set_zoom`]); a change
     /// goes live, since the capture no longer shows what the camera sees.
     SetZoom {
@@ -292,6 +297,17 @@ pub struct StreamSlice {
     /// The camera's zoom range, once the phone has reported it.
     pub zoom_range: Option<(f32, f32)>,
     pub torch: bool,
+    /// The cameras of the phone on USB, once its app has listed them, and the id
+    /// of the one in use: what a camera picker shows. Empty for other sources.
+    pub cameras: Vec<CameraChoice>,
+    pub camera: Option<String>,
+}
+
+/// One camera to pick from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CameraChoice {
+    pub id: String,
+    pub lens: squigl_core::accessory::wire::Lens,
 }
 
 /// A frozen frame.
@@ -497,6 +513,9 @@ impl Engine {
         };
         let worker_wake = Arc::clone(&wake);
         let worker = Worker::start(stream, move || worker_wake());
+        if let Some(camera) = &config.phone.camera {
+            worker.shared.use_camera(camera);
+        }
         let mut deps = deps;
         let voice = std::mem::replace(&mut deps.voice, Box::new(|_| None))(Arc::clone(&wake));
         let now = Instant::now();
@@ -640,6 +659,17 @@ impl Engine {
         self.notice(Level::Info, "phone paired");
     }
 
+    /// Shows the phone at the other end of this accessory link, in place of one
+    /// found on USB (see [`crate::stream::Shared::attach`]).
+    pub fn attach(
+        &mut self,
+        reader: Box<dyn squigl_core::accessory::LinkReader>,
+        writer: Box<dyn squigl_core::accessory::LinkWriter>,
+    ) {
+        self.capture = None;
+        self.worker.shared.attach(reader, writer);
+    }
+
     /// Stops the stream worker (shutting a phone session down); the engine is done.
     pub fn stop(&mut self) {
         self.worker.stop();
@@ -683,6 +713,25 @@ impl Engine {
                     Reply::Unchanged
                 } else {
                     self.worker.shared.set_facing(facing);
+                    Reply::Done
+                }
+            }
+            Command::UseCamera { id } => {
+                let shared = &self.worker.shared;
+                if shared.usb_camera().is_some_and(|c| c.id == id)
+                    || !shared.usb_cameras().iter().any(|c| c.id == id)
+                {
+                    Reply::Unchanged
+                } else {
+                    self.capture = None;
+                    self.worker.shared.use_camera(&id);
+                    // Kept for next time, as a setting made in the window is.
+                    let mut config = self.config().clone();
+                    config.phone.camera = Some(id);
+                    self.state.config.update(config);
+                    if let Some(path) = &self.options.config_file {
+                        self.config().save_to(path)?;
+                    }
                     Reply::Done
                 }
             }
@@ -996,6 +1045,19 @@ fn stream_slice(shared: &Shared, now: Instant) -> StreamSlice {
         zoom_applied: shared.zoom_applied(),
         zoom_range: shared.zoom_range(),
         torch: shared.torch(),
+        cameras: if shared.source() == SourceSpec::Usb {
+            shared
+                .usb_cameras()
+                .into_iter()
+                .map(|c| CameraChoice {
+                    id: c.id,
+                    lens: c.lens,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        camera: shared.usb_camera().map(|c| c.id),
     }
 }
 
@@ -1111,6 +1173,58 @@ mod tests {
             }),
         );
         (engine, counts)
+    }
+
+    #[test]
+    fn the_camera_picked_on_the_phone_on_usb_is_kept_and_used_next_time() {
+        use squigl_core::accessory::testing::{FakePhone, FakePhoneOptions};
+        let fake = || {
+            FakePhone::start(FakePhoneOptions {
+                sizes: vec![(480, 360)],
+                front: true,
+                ..Default::default()
+            })
+        };
+        let file = std::env::temp_dir().join(format!("squigl-camera-{}.toml", std::process::id()));
+        let (mut engine, _) = start(
+            SourceSpec::TestPattern,
+            Config::default(),
+            Some(file.clone()),
+        );
+        let (reader, writer, phone) = fake();
+        engine.attach(reader, writer);
+        let listed = |e: &Event| matches!(e, Event::Stream(s) if s.value.cameras.len() == 2);
+        let events = pump_until(&mut engine, listed);
+        let Some(Event::Stream(slice)) = events.iter().rev().find(|e| listed(e)) else {
+            unreachable!()
+        };
+        assert_eq!(slice.value.camera.as_deref(), Some("0"));
+        assert_eq!(slice.value.cameras[1].id, "1");
+
+        let pick = |id: &str| Command::UseCamera { id: id.into() };
+        assert_eq!(engine.handle(pick("0")).unwrap(), Reply::Unchanged);
+        assert_eq!(engine.handle(pick("7")).unwrap(), Reply::Unchanged);
+        assert_eq!(engine.handle(pick("1")).unwrap(), Reply::Done);
+        pump_until(
+            &mut engine,
+            |e| matches!(e, Event::Stream(s) if s.value.camera.as_deref() == Some("1")),
+        );
+        assert_eq!(engine.config().phone.camera.as_deref(), Some("1"));
+        let saved: Config = toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved.phone.camera.as_deref(), Some("1"));
+        drop(engine);
+        drop(phone);
+
+        // Next time, that camera is the one started.
+        let (mut engine, _) = start(SourceSpec::TestPattern, saved, Some(file.clone()));
+        let (reader, writer, phone) = fake();
+        engine.attach(reader, writer);
+        pump_until(
+            &mut engine,
+            |e| matches!(e, Event::Stream(s) if matches!(s.value.status, StreamStatus::Streaming { width: 480, .. })),
+        );
+        assert_eq!(phone.starts()[0].camera, "1");
+        let _ = std::fs::remove_file(file);
     }
 
     /// Pumps until `done` holds of an event, collecting everything; panics after 10 s.

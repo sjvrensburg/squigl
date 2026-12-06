@@ -36,7 +36,8 @@ speech = ["dep:squigl-speech"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-squigl-core = { path = "../squigl-core" }
+# `testing` for --dev-fake-usb (the accessory link's fake phone).
+squigl-core = { path = "../squigl-core", features = ["testing"] }
 squigl-engine = { path = "../squigl-engine" }
 # `testing` for --dev-fake-phone (str0m and openh264, which core has anyway).
 squigl-pairing = { path = "../squigl-pairing", features = ["testing"] }
