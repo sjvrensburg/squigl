@@ -663,6 +663,49 @@ describe("reading", () => {
     backend.answer = null;
   });
 
+  test("the pane shows the box as it will be read, cleaned up as asked, and resizes it", async () => {
+    const invoke = (command) =>
+      s.execute(`return window.__TAURI_INTERNALS__.invoke("dispatch", { command: arguments[0] });`, command);
+    const note = () => s.execute(`return document.querySelector(".crop .note")?.textContent ?? null;`);
+    // The middle pixel of what is shown.
+    const middle = () =>
+      s.execute(
+        `const c = document.querySelector(".crop canvas");
+         return [...c.getContext("2d").getImageData(c.width >> 1, c.height >> 1, 1, 1).data];`,
+      );
+    // Inside the yellow bar (the first of eight across 640).
+    await invoke({ type: "set-selection", selection: { x: 10, y: 100, w: 60, h: 40 } });
+    await until(async () => (await note()) === "60 by 40 pixels", "the box in the pane");
+    const [r, g, b] = await middle();
+    assert.ok(r > 150 && g > 150 && b < 100, `yellow as the camera has it, got ${[r, g, b]}`);
+
+    // The ink alone: the same pixel in grey.
+    await s.execute(
+      `const mode = document.querySelector(".crop select");
+       mode.value = "ink";
+       mode.dispatchEvent(new Event("change", { bubbles: true }));`,
+    );
+    await until(async () => {
+      const [r, g, b] = await middle();
+      return r === g && g === b;
+    }, "the box in grey");
+
+    // A click lands off its aim under WebKitWebDriver: focus and Enter instead.
+    await s.execute(
+      `[...document.querySelectorAll(".crop button")].find((b) => b.textContent.trim() === "Smaller box").focus();`,
+    );
+    await s.press("\uE007");
+    await until(async () => (await note()) === "55 by 36 pixels", "the smaller box");
+
+    await s.execute(
+      `const mode = document.querySelector(".crop select");
+       mode.value = "off";
+       mode.dispatchEvent(new Event("change", { bubbles: true }));`,
+    );
+    await invoke({ type: "set-selection", selection: null });
+    await until(async () => (await s.findAll(".crop")).length === 0, "no box, nothing shown of it");
+  });
+
   test("Shift+F shows the readings alone, and Escape brings the picture back", async () => {
     const hidden = () =>
       s.execute(

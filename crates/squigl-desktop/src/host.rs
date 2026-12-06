@@ -51,6 +51,25 @@ pub struct FrameReply {
     pub planes: Planes,
 }
 
+/// The selection as a read will see it: erased, rectified and enhanced.
+#[derive(Debug, Clone, Serialize)]
+pub struct CropHeader {
+    pub width: usize,
+    pub height: usize,
+    /// Every `step`-th pixel was taken (1: the camera's own pixels).
+    pub step: usize,
+    /// The selection's rectangle, in view space.
+    pub rect: Crop,
+    /// The selection is a quad, squared up.
+    pub rectified: bool,
+}
+
+pub struct CropReply {
+    pub header: CropHeader,
+    /// `width * height` RGBA pixels.
+    pub rgba: Vec<u8>,
+}
+
 /// The display mode's table, for the shader.
 #[derive(Debug, Clone, Serialize)]
 pub struct LutReply {
@@ -62,6 +81,7 @@ pub struct LutReply {
 
 enum Request {
     Command(Command, Sender<Result<Reply, String>>),
+    Crop(usize, Sender<Option<CropReply>>),
     Subscribe(Channel<Event>),
     Frame(FrameRequest, Sender<Option<FrameReply>>),
     Lut(Sender<LutReply>),
@@ -139,6 +159,14 @@ impl Host {
         }
     }
 
+    /// The selection as a read will see it ([`CropReply`]); `None` when nothing
+    /// is selected or there is no frame yet.
+    pub fn crop(&self, max_edge: usize) -> Option<CropReply> {
+        let (tx, rx) = mpsc::channel();
+        self.tx.send(Request::Crop(max_edge, tx)).ok()?;
+        rx.recv().ok().flatten()
+    }
+
     pub fn lut(&self) -> Option<LutReply> {
         let (tx, rx) = mpsc::channel();
         self.tx.send(Request::Lut(tx)).ok()?;
@@ -202,6 +230,33 @@ fn frame(engine: &Engine, request: &FrameRequest) -> Option<FrameReply> {
     })
 }
 
+/// What a read of the selection would be given, with no side longer than `max_edge`
+/// pixels; `None` without a selection or a frame.
+fn crop(engine: &Engine, max_edge: usize) -> Option<CropReply> {
+    let selection = engine.selection()?;
+    let frame = engine.frame(FrameRef::Shown)?;
+    let rect = selection.rect;
+    let step = rect.w.max(rect.h).div_ceil(max_edge.max(1)).max(1);
+    let (rgba, width, height) = squigl_engine::render::render_selection(
+        &frame,
+        engine.rotation(),
+        Some(selection),
+        step,
+        engine.erased(),
+        Some(&engine.config().enhance),
+    );
+    Some(CropReply {
+        header: CropHeader {
+            width,
+            height,
+            step,
+            rect,
+            rectified: selection.quad.is_some(),
+        },
+        rgba,
+    })
+}
+
 fn lut(engine: &Engine) -> LutReply {
     let table = display::lut(&engine.config().display);
     LutReply {
@@ -239,6 +294,9 @@ fn serve(mut engine: Engine, rx: Receiver<Request>) {
             }
             Ok(Request::Frame(request, reply)) => {
                 let _ = reply.send(frame(&engine, &request));
+            }
+            Ok(Request::Crop(max_edge, reply)) => {
+                let _ = reply.send(crop(&engine, max_edge));
             }
             Ok(Request::Lut(reply)) => {
                 let _ = reply.send(lut(&engine));

@@ -7,7 +7,15 @@
   // erase brush (what the model should not read), the text size, the session's
   // history, and the readings-only view.
   import { invoke } from "@tauri-apps/api/core";
-  import { dispatch, type BlocksSlice, type Config, type ReadingSlice, type SpeechSlice } from "./lib/engine";
+  import {
+    dispatch,
+    type BlocksSlice,
+    type CaptureSlice,
+    type Config,
+    type ReadingSlice,
+    type SpeechSlice,
+  } from "./lib/engine";
+  import WhatIsRead from "./WhatIsRead.svelte";
   import { BRUSH_MAX, BRUSH_MIN } from "./lib/erase";
   import { runs, sanitize, uncertainRuns, type Part } from "./lib/math";
   import type { Action } from "./lib/shortcuts";
@@ -26,6 +34,8 @@
   let {
     reading,
     blocks,
+    capture,
+    tick,
     models,
     results,
     history,
@@ -41,6 +51,9 @@
   }: {
     reading: ReadingSlice | null;
     blocks: BlocksSlice | null;
+    capture: CaptureSlice | null;
+    /** Changes with every new live frame. */
+    tick: number;
     models: ModelStatus[];
     results: ReadResult[];
     history: HistoryEntry[];
@@ -270,6 +283,10 @@
           <button onclick={() => run({ type: "set-erasures", strokes: [] })}>Erase nothing</button>
         {/if}
       </div>
+    {/if}
+
+    {#if !readingOnly && capture?.selection && config}
+      <WhatIsRead {capture} {config} {tick} {onnotice} />
     {/if}
 
     {#if speech?.available && voiceModel && voiceModel.phase.phase !== "ready"}

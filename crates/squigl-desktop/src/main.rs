@@ -255,6 +255,26 @@ fn save_dir() -> String {
 }
 
 /// A reading as text and maths runs, the maths as MathML (`squigl_engine::math`).
+/// The longest side a crop is sent at: beyond it the picture is taken at every
+/// second (third…) pixel.
+const CROP_MAX_EDGE: usize = 1920;
+
+/// The selection as a read will see it -- erased, squared up, enhanced -- for the
+/// Reading pane to show: a `u32` (little-endian) header length, the JSON
+/// [`host::CropHeader`], then RGBA. Empty when there is no selection.
+#[tauri::command]
+fn selection_image(host: State<'_, Host>) -> tauri::ipc::Response {
+    let Some(crop) = host.crop(CROP_MAX_EDGE) else {
+        return tauri::ipc::Response::new(Vec::new());
+    };
+    let header = serde_json::to_vec(&crop.header).expect("a plain struct");
+    let mut bytes = Vec::with_capacity(4 + header.len() + crop.rgba.len());
+    bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&header);
+    bytes.extend_from_slice(&crop.rgba);
+    tauri::ipc::Response::new(bytes)
+}
+
 #[tauri::command]
 fn math_parts(text: String) -> Vec<squigl_engine::math::Part> {
     squigl_engine::math::parts(&text)
@@ -601,6 +621,7 @@ fn main() -> anyhow::Result<()> {
             page_log,
             save_dir,
             math_parts,
+            selection_image,
             dev_options,
             dev_save_snapshot,
             dev_reference,

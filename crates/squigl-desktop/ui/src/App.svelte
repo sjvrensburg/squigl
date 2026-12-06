@@ -71,6 +71,9 @@
   // Every read of the session, oldest first.
   let history = $state<HistoryEntry[]>([]);
   let readingOpen = $state(false);
+  // Counts the live frames while the Reading pane is open: what it shows of the
+  // box follows the camera.
+  let frameTick = $state(0);
   // The readings fill the window (the picture and toolbar out of sight); whether
   // the window was full screen before, to leave it as it was.
   let readingOnly = $state(false);
@@ -206,6 +209,7 @@
       }
       case "frame":
         if (!frozen) fetchFrame();
+        if (readingOpen) frameTick += 1;
         break;
       case "blocks":
         blocks = event.data.value;
@@ -812,6 +816,8 @@
     <Reading
       {reading}
       {blocks}
+      {capture}
+      tick={frameTick}
       {models}
       {results}
       {history}
