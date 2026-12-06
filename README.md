@@ -318,7 +318,8 @@ and for testing on a machine with no phone.
 ## Status / caveats
 
 - Verified end-to-end against one real device (Samsung SM-A307FN on Android 13) at
-  1920x1080 and 4000x2250, both cameras, with zoom and torch, on Linux; and the
+  1920x1080 and 4000x2250, both cameras, with zoom and torch, on Linux and on
+  Windows 11 (in a virtual machine, with a self-signed driver package); and the
   built-in models on a Radeon 8060S (RADV) via WebGPU.
 - The app's built-in models run on WebGPU (Vulkan on Linux), an execution provider ONNX
   Runtime still calls experimental; they fall back to the CPU if the provider cannot be

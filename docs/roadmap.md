@@ -26,10 +26,10 @@ There are two audiences, and they often overlap (the author is in both):
 Three decisions, taken when the Tauri app had most of what the egui window had, reorder what follows:
 
 - **One GUI.** The GPUI spike and the egui window are deleted now, not after packaging (Phase 9 came forward). What egui had and the app does not, by choice: detachable panes, painting erasures on the crop, and the phone options on the command line.
-- **One phone link: USB accessory mode (AOA) with a companion Android app in this repo**, in place of ADB with scrcpy-server and of WebRTC pairing (Phase 5's work goes). Spike S9, under Phase 0, has the evidence and what each OS needs. The old links stay until the new one streams.
+- **One phone link: USB accessory mode (AOA) with a companion Android app in this repo**, in place of ADB with scrcpy-server and of WebRTC pairing (Phase 5's work goes). Spike S9, under Phase 0, has the evidence and what each OS needs. The old links stayed until the new one streamed on both systems, and are removed.
 - **Lectern comes in**: its live rectified view (calibrate, lock, warp), then frame stacking, screen detection and live captions, each behind a spike.
 
-*Status, 2026-12-06:* the accessory link, the app (`android/`), the engine's source, `squigl-cli --usb` and the app's use of it are in, beside ADB and pairing; on the one phone it streams 1080p to 4000x2250 at 27-29 fps on Linux. Still to come before the old links go: the scripted run on Windows (`squigl-cli --usb-selftest`).
+*Status, 2026-12-06:* the accessory link, the app (`android/`), the engine's source, `squigl-cli` and the app's use of it are in, and ADB, scrcpy-server and WebRTC pairing are gone. On the one phone it streams 1080p to 4000x2250 at 27-29 fps on Linux and, with USB debugging on and a self-signed WinUSB package for the accessory, in the Windows 11 VM: `squigl-cli --usb-selftest` passed every check there on its first run (`spikes/s9-aoa/windows/selftest-windows.log`). Not yet tried: the attended checks (the cable pulled, the app closed by hand), other phones, a properly signed driver package.
 
 The order: collapse to Tauri (done, below) → the AOA source and app beside the old links → remove ADB, scrcpy and WebRTC → packaging (Phase 6, reshaped: a udev rule on Linux, the accessory driver package on Windows, the APK) → the rectified view → the rest of lectern. `main` is not releasable between the first and the fourth; 0.10 stays the release.
 
