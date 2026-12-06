@@ -83,6 +83,46 @@ pub struct Camera {
     pub torch: bool,
 }
 
+/// Which of a camera's sizes to run at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeWanted {
+    /// 1920x1080, or the largest below it; the smallest where all are larger.
+    Usual,
+    /// The largest there is.
+    Largest,
+    /// This one (the app answers a size the camera lacks with its nearest).
+    Exactly(u32, u32),
+}
+
+impl Camera {
+    /// The size to ask for, among those `fits` allows (what the decoder takes).
+    /// `None` when it allows none of them.
+    pub fn size(&self, wanted: SizeWanted, fits: impl Fn(u32, u32) -> bool) -> Option<(u32, u32)> {
+        let area = |&(w, h): &(u32, u32)| u64::from(w) * u64::from(h);
+        let allowed = || self.sizes.iter().copied().filter(|&(w, h)| fits(w, h));
+        match wanted {
+            SizeWanted::Exactly(w, h) => fits(w, h).then_some((w, h)),
+            SizeWanted::Largest => allowed().max_by_key(area),
+            SizeWanted::Usual => allowed()
+                .filter(|s| area(s) <= 1920 * 1080)
+                .max_by_key(area)
+                .or_else(|| allowed().min_by_key(area)),
+        }
+    }
+}
+
+/// The camera to use of `cameras`: the one with this `id` if it is there, else the
+/// first with this `lens`, else the first.
+pub fn choose_camera<'a>(
+    cameras: &'a [Camera],
+    id: Option<&str>,
+    lens: Lens,
+) -> Option<&'a Camera> {
+    id.and_then(|id| cameras.iter().find(|c| c.id == id))
+        .or_else(|| cameras.iter().find(|c| c.lens == lens))
+        .or_else(|| cameras.first())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hello {
     pub protocol: u32,
@@ -398,6 +438,52 @@ mod tests {
             std::str::from_utf8(&start[5..]).unwrap(),
             r#"{"camera":"0","width":640,"height":480,"fps":30,"bitrate":1}"#
         );
+    }
+
+    #[test]
+    fn a_camera_and_a_size_are_chosen_as_a_person_would() {
+        let camera = |id: &str, lens, sizes: &[(u32, u32)]| Camera {
+            id: id.into(),
+            lens,
+            sizes: sizes.to_vec(),
+            zoom: None,
+            torch: false,
+        };
+        let cameras = [
+            camera(
+                "0",
+                Lens::Back,
+                &[(4000, 3000), (3840, 2160), (1920, 1080), (640, 480)],
+            ),
+            camera("1", Lens::Front, &[(3840, 2160), (2560, 1440)]),
+        ];
+        let chosen = |id, lens| choose_camera(&cameras, id, lens).map(|c| c.id.as_str());
+        assert_eq!(chosen(Some("1"), Lens::Back), Some("1"));
+        assert_eq!(chosen(Some("7"), Lens::Front), Some("1"));
+        assert_eq!(chosen(None, Lens::External), Some("0"));
+        assert_eq!(choose_camera(&[], None, Lens::Back), None);
+
+        let any = |_, _| true;
+        let small = |w: u32, h: u32| w * h <= 3840 * 2160;
+        assert_eq!(cameras[0].size(SizeWanted::Usual, any), Some((1920, 1080)));
+        assert_eq!(cameras[1].size(SizeWanted::Usual, any), Some((2560, 1440)));
+        assert_eq!(
+            cameras[0].size(SizeWanted::Largest, any),
+            Some((4000, 3000))
+        );
+        assert_eq!(
+            cameras[0].size(SizeWanted::Largest, small),
+            Some((3840, 2160))
+        );
+        assert_eq!(
+            cameras[0].size(SizeWanted::Exactly(1280, 720), any),
+            Some((1280, 720))
+        );
+        assert_eq!(
+            cameras[0].size(SizeWanted::Exactly(4000, 3000), small),
+            None
+        );
+        assert_eq!(cameras[1].size(SizeWanted::Usual, |_, _| false), None);
     }
 
     #[test]

@@ -366,11 +366,7 @@ impl Shared {
         };
         let chosen = self.usb_choice.lock().unwrap().clone();
         let cameras = self.usb_cameras.lock().unwrap();
-        chosen
-            .and_then(|id| cameras.iter().find(|c| c.id == id))
-            .or_else(|| cameras.iter().find(|c| c.lens == lens))
-            .or_else(|| cameras.first())
-            .cloned()
+        wire::choose_camera(&cameras, chosen.as_deref(), lens).cloned()
     }
 
     /// Switches the phone on USB to the camera with this id (one of
@@ -1010,40 +1006,27 @@ fn run_paired(
     }
 }
 
-/// The size to ask a camera of the phone on USB for: the one configured if it has
-/// it (the app answers any other with its nearest), the largest the decoder takes
-/// for "max", and 1920x1080 or the nearest below when nothing was said.
+/// The size to ask a camera of the phone on USB for, per the configured
+/// resolution and what the decoder takes.
 fn usb_size(
     camera: &wire::Camera,
     resolution: Resolution,
     decoder: squigl_core::decode::Backend,
 ) -> Result<(u32, u32)> {
-    let fits = |&&(w, h): &&(u32, u32)| decoder.fits(w, h);
-    let area = |&(w, h): &(u32, u32)| u64::from(w) * u64::from(h);
-    let size = match resolution {
-        Resolution::Fixed(w, h) => Some((w, h)),
-        Resolution::Max => camera
-            .sizes
-            .iter()
-            .filter(fits)
-            .max_by_key(|s| area(s))
-            .copied(),
-        Resolution::PhoneDefault => camera
-            .sizes
-            .iter()
-            .filter(fits)
-            .filter(|s| area(s) <= 1920 * 1080)
-            .max_by_key(|s| area(s))
-            .or_else(|| camera.sizes.iter().filter(fits).min_by_key(|s| area(s)))
-            .copied(),
+    let wanted = match resolution {
+        Resolution::Fixed(w, h) => wire::SizeWanted::Exactly(w, h),
+        Resolution::Max => wire::SizeWanted::Largest,
+        Resolution::PhoneDefault => wire::SizeWanted::Usual,
     };
-    size.ok_or_else(|| {
-        anyhow::anyhow!(
-            "camera {} offers no size the {} decoder can handle",
-            camera.id,
-            decoder.name()
-        )
-    })
+    camera
+        .size(wanted, |w, h| decoder.fits(w, h))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "camera {} offers no size the {} decoder can handle",
+                camera.id,
+                decoder.name()
+            )
+        })
 }
 
 /// A session with the phone on USB: put it into accessory mode (or take the link

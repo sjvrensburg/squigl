@@ -3,6 +3,8 @@
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use squigl_core::accessory::wire::{Lens, SizeWanted, Start};
+use squigl_core::accessory::AccessorySession;
 use squigl_core::adb::AdbDevice;
 use squigl_core::cameras::{is_usable_size, largest_usable_size};
 use squigl_core::decode::Backend;
@@ -16,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::webrtc_server;
+use crate::{usb, webrtc_server};
 
 /// Stream an Android phone's camera to a Linux V4L2 device.
 #[derive(Parser, Debug)]
@@ -113,6 +115,32 @@ struct Args {
     #[arg(long, value_name = "FILE", conflicts_with_all = ["serial", "connect", "facing", "zoom", "torch", "test_pattern", "resolution", "webrtc", "record"])]
     replay: Option<PathBuf>,
 
+    /// Reach the phone over USB as an accessory, with the Squigl camera app on it,
+    /// in place of ADB: no USB debugging needed (see the README for the udev rule).
+    /// --facing, --camera, --resolution, --fps, --bitrate, --zoom, --torch,
+    /// --record and --list-sizes apply.
+    #[arg(long, conflicts_with_all = ["serial", "connect", "tcpip", "webrtc", "test_pattern", "replay"])]
+    usb: bool,
+
+    /// With --usb: the camera by the id --list-sizes shows, where --facing is not
+    /// enough (a phone with several back cameras, or one plugged into it).
+    #[arg(long, value_name = "ID", requires = "usb")]
+    camera: Option<String>,
+
+    /// Check the USB link against the phone plugged in, one PASS or FAIL line a
+    /// check, and exit (non-zero when any failed). Needs no V4L2 device.
+    #[arg(long, conflicts_with_all = ["serial", "connect", "tcpip", "webrtc", "test_pattern", "replay", "record"])]
+    usb_selftest: bool,
+
+    /// With --usb-selftest: also the checks that need hands (the cable pulled, the
+    /// app closed).
+    #[arg(long, requires = "usb_selftest")]
+    attended: bool,
+
+    /// With --usb-selftest: write the lines to FILE as well.
+    #[arg(long, value_name = "FILE", requires = "usb_selftest")]
+    selftest_log: Option<PathBuf>,
+
     /// Address to bind the WebRTC capture server to. Defaults to every LAN and
     /// overlay-network (Tailscale, ZeroTier, Nebula) address this machine has.
     #[arg(long, requires = "webrtc")]
@@ -171,6 +199,13 @@ pub fn main() -> Result<()> {
     }
 
     let decoder = Backend::from(args.decoder);
+    if args.usb_selftest {
+        let passed = usb::selftest(decoder, args.selftest_log.as_deref(), args.attended)?;
+        std::process::exit(if passed { 0 } else { 1 });
+    }
+    if args.list_sizes && args.usb {
+        return usb::list_sizes(decoder);
+    }
     if args.list_sizes {
         return list_sizes(&select_device(&args)?, decoder);
     }
@@ -222,13 +257,17 @@ pub fn main() -> Result<()> {
                 }
             );
             anyhow::ensure!(
-                is_usable_size(w, h, decoder),
+                args.usb || is_usable_size(w, h, decoder),
                 "{w}x{h} is not a multiple of 8 in both dimensions; scrcpy would round it \
                  and the camera then rejects the size. Pick another from --list-sizes"
             );
             Resolution::Fixed(w, h)
         }
     };
+
+    if args.usb {
+        return usb_loop(&args, decoder, resolution, &stop);
+    }
 
     let opts = ConnectOptions {
         serial: args.serial.clone(),
@@ -339,6 +378,118 @@ fn stream_loop(
             return Ok(());
         }
 
+        log::info!("reconnecting in {backoff:?} (Ctrl-C to quit)");
+        sleep_unless_stopped(backoff, stop);
+        backoff = (backoff * 2).min(MAX_BACKOFF);
+    }
+    Ok(())
+}
+
+/// [`stream_loop`] for the phone over USB (`--usb`).
+fn usb_loop(
+    args: &Args,
+    decoder: Backend,
+    resolution: Resolution,
+    stop: &AtomicBool,
+) -> Result<()> {
+    const MIN_BACKOFF: Duration = Duration::from_secs(1);
+    // A phone being plugged in should be noticed soon, and looking is cheap.
+    const MAX_BACKOFF: Duration = Duration::from_secs(2);
+
+    let device = args.device.as_path();
+    let lens = match args.facing {
+        FacingArg::Front => Lens::Front,
+        FacingArg::Back => Lens::Back,
+    };
+    let wanted = match resolution {
+        Resolution::PhoneDefault => SizeWanted::Usual,
+        Resolution::Max => SizeWanted::Largest,
+        Resolution::Fixed(w, h) => SizeWanted::Exactly(w, h),
+    };
+    let mut record = args.record.clone();
+    let mut sink: Option<V4l2Sink> = None;
+    let mut backoff = MIN_BACKOFF;
+    while !stop.load(Ordering::Relaxed) {
+        let mut session_once = || -> Result<()> {
+            let Some(mut session) = AccessorySession::connect_usb(decoder, stop)
+                .context("connecting to the phone over USB")?
+            else {
+                return Ok(());
+            };
+            let camera =
+                usb::camera(&session.hello().cameras, args.camera.as_deref(), lens)?.clone();
+            let (width, height) = usb::size(&camera, wanted, decoder)?;
+            let start = Start {
+                camera: camera.id.clone(),
+                width,
+                height,
+                fps: args.fps.unwrap_or(30),
+                bitrate: args.bitrate.saturating_mul(1_000_000),
+            };
+            let Some(meta) = session
+                .start(&start, stop)
+                .context("starting the phone's camera")?
+            else {
+                return Ok(());
+            };
+            let control = session.control();
+            if let (Some(zoom), Some(_)) = (args.zoom, camera.zoom) {
+                control.set_zoom(zoom)?;
+            }
+            if args.torch && camera.torch {
+                control.set_torch(true)?;
+            }
+            let (w, h) = (meta.width, meta.height);
+            if sink.as_ref().is_some_and(|s| s.size() != (w, h)) {
+                log::info!("stream size changed, reopening {}", device.display());
+                sink = None;
+            }
+            let sink = match &mut sink {
+                Some(s) => s,
+                None => {
+                    log::info!(
+                        "streaming {w}x{h} from camera {} to {}",
+                        camera.id,
+                        device.display()
+                    );
+                    sink.insert(V4l2Sink::open(device, w, h).context("opening V4L2 sink")?)
+                }
+            };
+            if let Some(path) = record.take() {
+                let file =
+                    File::create(&path).with_context(|| format!("creating {}", path.display()))?;
+                session.record_to(BufWriter::new(file))?;
+                log::info!("recording to {}", path.display());
+            } else if args.record.is_some() {
+                log::warn!("not recording this connection: --record keeps the first");
+            }
+            let result = session
+                .run(sink, stop)
+                .context("streaming camera to V4L2 device");
+            if session.frames_decoded() > 0 {
+                backoff = MIN_BACKOFF;
+            }
+            result
+        };
+        match session_once() {
+            Ok(()) if stop.load(Ordering::Relaxed) => return Ok(()),
+            Ok(()) => log::warn!("stream ended"),
+            // Their word stands: nothing is retried behind their back.
+            Err(e)
+                if matches!(
+                    e.downcast_ref::<squigl_core::Error>(),
+                    Some(squigl_core::Error::PhoneRefused { code, .. }) if code == "stopped"
+                ) =>
+            {
+                log::info!("stopped on the phone");
+                return Ok(());
+            }
+            Err(e) if args.no_reconnect => return Err(e),
+            Err(e) => log::warn!("{e:#}"),
+        }
+        if args.no_reconnect {
+            return Ok(());
+        }
         log::info!("reconnecting in {backoff:?} (Ctrl-C to quit)");
         sleep_unless_stopped(backoff, stop);
         backoff = (backoff * 2).min(MAX_BACKOFF);
