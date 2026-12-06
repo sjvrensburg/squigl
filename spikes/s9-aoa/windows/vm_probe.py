@@ -3,7 +3,7 @@
 
     vm_probe.py DIR [--list-only] [--keep-running] [--no-remove]
 
-DIR holds `s9-aoa-host.exe` (built by CI, see `.github/workflows/s9-probe.yml`) and
+DIR holds `s9-aoa-host.exe` (the host built for Windows, see the README) and
 `probe.ps1`. The script starts the VM if it is off, copies both in through the QEMU
 guest agent, hands the phone over, runs the probe, fetches its log to DIR, takes the
 spike's driver out of Windows again, gives the phone back and shuts the VM down if it

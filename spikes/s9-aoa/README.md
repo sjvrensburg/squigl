@@ -87,7 +87,8 @@ One run in the test VM (`squigl-win11`), driven from the host through the QEMU g
 agent; nothing is typed in Windows.
 
 ```
-gh run download --name s9-probe --dir /tmp/s9-probe      # the newest "S9 probe" run's artifact
+# In host/, on Windows (or its CI): RUSTFLAGS="-C target-feature=+crt-static" cargo build --release
+# then put s9-aoa-host.exe and windows/probe.ps1 in one directory, here /tmp/s9-probe.
 python3 windows/vm_probe.py /tmp/s9-probe --list-only   # a rehearsal: no phone, changes nothing
 python3 windows/vm_probe.py /tmp/s9-probe               # the run; the log lands in /tmp/s9-probe
 ```

@@ -197,6 +197,19 @@ crates/
   - whether the WebGPU provider actually runs there, which needs a real GPU *(tester)*;
   - the Windows VM's checks.
 
+**S9 findings (2026-12-06; `spikes/s9-aoa`): the phone over USB as an Android Open Accessory**
+
+For the restructure decided on 2026-12-06: one phone link, AOA with a companion app, in place of ADB with scrcpy-server and of WebRTC pairing. One phone (Galaxy A30s, Android 13), Fedora 44, and Windows 11 in the VM. The spike's README has the figures, sources and both Windows logs.
+
+- **It works, and the stream is one squigl already reads.** A Kotlin app (Camera2 into a MediaCodec H.264 encoder) and a Rust host on `nusb`: 30 fps at 1080p, 1440p and 4K, frame gaps median 33 ms and 95% about 40 ms, a round trip of 0.4 ms, the first frame 0.6–1.1 s after asking, the switch to accessory mode in 0.6 s. A recording replays through `squigl-cli` with openh264.
+- **Linux needs one udev rule and no Developer options.** With USB debugging off the switch works from the phone's file-transfer mode; the accessory (`18d1:2d00`) is then closed to the user until a `uaccess` rule for `18d1:2d0[0-5]` is installed. With debugging on, no rule is needed.
+- **Windows needs USB debugging on and one driver package.**
+  - The switch goes through the ADB interface, which Windows gives to its own WinUSB by itself. With debugging off, the whole phone belongs to the MTP driver and the requests cannot be sent (run in the VM; Google's own head unit emulator and scrcpy's OTG mode have the same limit).
+  - The accessory interface has no driver until a WinUSB package for the accessory ids is installed. A self-signed one worked (30 fps, Secure Boot on). The ids are Google's, the same for every phone: one package, in the installer.
+  - No shippable way round the first point was found: the hub's descriptor request cannot carry a vendor request, UsbDk is abandoned and hangs Windows 11 24H2 for some, and replacing the phone's own driver is per model and takes file transfer away.
+- **Decision (the user's, 2026-12-06): AOA on both.** On Windows squigl asks for USB debugging, as it does today, and installs the driver package; replacing the phone's driver may be offered later to those who cannot turn debugging on.
+- **Still open:** a stream on Linux with debugging off and the rule in; a busy picture at a high bitrate (the camera faced nothing, so the encoder idled at 8 Mbit/s); unplugging and a killed app; the camera's timestamps at 4K (49 s of clock in 8 s); a properly signed driver package; other phones.
+
 ### Phase 1: Mechanical restructure (no behaviour change)
 
 - **1a. Rename `phone-cam4linux/` to `crates/squigl-core`.**
