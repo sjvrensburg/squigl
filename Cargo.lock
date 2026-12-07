@@ -5460,7 +5460,7 @@ dependencies = [
 
 [[package]]
 name = "squigl-cli"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5473,7 +5473,7 @@ dependencies = [
 
 [[package]]
 name = "squigl-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "env_logger",
@@ -5488,7 +5488,7 @@ dependencies = [
 
 [[package]]
 name = "squigl-desktop"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5509,7 +5509,7 @@ dependencies = [
 
 [[package]]
 name = "squigl-engine"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5531,7 +5531,7 @@ dependencies = [
 
 [[package]]
 name = "squigl-misaki"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "fancy-regex",
@@ -5542,7 +5542,7 @@ dependencies = [
 
 [[package]]
 name = "squigl-models"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "half",
@@ -5565,11 +5565,11 @@ dependencies = [
 
 [[package]]
 name = "squigl-rectify"
-version = "0.10.0"
+version = "0.11.0"
 
 [[package]]
 name = "squigl-speech"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -5583,7 +5583,7 @@ dependencies = [
 
 [[package]]
 name = "squigl-v4l2"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "env_logger",
  "log",

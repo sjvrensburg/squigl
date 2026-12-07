@@ -18,11 +18,11 @@ The app runs on Linux and Windows (it builds on macOS, where it has not been tri
 with a phone); the CLI is Linux only (V4L2). The phone needs
 Android 11 or newer and the **Squigl camera** app (`android/`).
 
-> **In transition.** `main` is being restructured (see `docs/roadmap.md`, spike S9):
-> the egui window of 0.10 is gone and the Tauri app is now `squigl`; the phone is
-> reached over USB accessory mode with a companion Android app, in place of ADB and
-> Wi-Fi pairing, which are gone; installers come next. Until then the last release,
-> 0.10, is the one to install, and what follows describes `main` built from source.
+> **0.11 is a different program from 0.10.** The egui window is gone and the Tauri app
+> is now `squigl`; the phone is reached over USB accessory mode with a companion
+> Android app, in place of ADB and Wi-Fi pairing, which are gone. It has been tried
+> with one phone so far. Until the project has a signing key the
+> release's APK is a debug build: a later, signed one will not install over it.
 
 ## How it works
 

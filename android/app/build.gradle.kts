@@ -15,7 +15,7 @@ android {
     minSdk = 30
     targetSdk = 36
     versionCode = 1
-    versionName = "0.1.0"
+    versionName = "0.11.0"
   }
   // A release is signed with the project's key when the build is given one (the
   // release workflow, from repository secrets); without it there is no release
